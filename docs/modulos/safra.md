@@ -30,7 +30,7 @@
 ## Pendências
 - [x] Coluna "Diferença" neutra quando o lançado é R$ 0,00 e só há atividades em andamento (feito em 2026-10-25).
 - [ ] Dados da Safra id 2: quadras 3 e 5 têm atividades EM_ANDAMENTO a finalizar no Diário de Campo (ação do usuário, não de código).
-- [x] Bloqueio de safras sobrepostas implementado em 2026-12-02 (ver Histórico e Regras). Teste no navegador aguarda o build do Romaneio.
+- [x] Bloqueio de safras sobrepostas implementado em 2026-12-02 (ver Histórico e Regras). Testado pelo Gerente no navegador do app depois do build das 19:05 (a extensão do Chrome estava desconectada). Passou: criar sobreposta no talhão Silas Sabia SS → recusada com a mensagem certa; criar em período livre (2019) → aceita; editar a própria safra → aceita; editar até sobrepor → recusada. A safra de teste (id 7) foi apagada.
 - [ ] Safra 4: o talhão "Silas Sabia SS" tem área 0 ha, por isso o "Custo por ha" aparece R$ 0,00. É dado do módulo Área de Produção.
 - [x] Mensagem de erro antiga no modal: agora `sfSalvar` limpa o alerta a cada tentativa (2026-12-02).
 - [x] Reteste das receitas com romaneio real feito pelo Gerente em 2026-11-02 (teste integrado): bruta R$ 5.050, despesas R$ 1.289, líquida R$ 3.761, resultado R$ 2.761 (margem 73,41%), "Tudo recebido" após 2 pagamentos. Nomes das colunas da V33 conferem.
