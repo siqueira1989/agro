@@ -25,6 +25,7 @@
 - **Colheita**.
 
 ## Pendências
+- [ ] Talhão "Silas Sabia SS" (quadra 9, área Sitio Silas) está com 0 ha: o custo por hectare da Safra 4 aparece zerado. Aguardando o usuário informar a área real (adiado em 2026-12-02).
 - [ ] A mudança em `RelatorioExportServlet.java` (remoção do `case "areaproducao"`) só entra no próximo build Maven; até lá o servlet compilado no Tomcat ainda aceita a URL antiga.
 
 ## Histórico
