@@ -75,7 +75,7 @@ Observação: romaneios ABERTO entram com a venda parcial, porque os itens sem p
 
 ## Pendências
 - [x] Conferência visual feita pelo Gerente Geral em 02/11 no teste integrado (navegador do app, tela visível): lista e cards, "Romaneio Cad.", MR1 com grade classificação × embalagem, despesas, caixas embaladas e resumo. Tudo ok.
-- [ ] Estorno com histórico (V38): falta o teste da tela no Chrome, porque a extensão estava desconectada em 02/12. Os dados de teste ficaram no banco para isso: parceiro 88, embalagem 19, diário 124, lote 25 e romaneio 11 (com 2 pagamentos estornados). Apagar depois do teste.
+- [x] Estorno com histórico (V38): tela testada pelo Gerente no navegador do app em 02/12 (2 estornados riscados, com data, usuário e motivo; pago R$ 0,00, saldo R$ 1.000, Pendente). Dados de teste apagados: parceiro 88, embalagem 19, diário 124, lote 25 e romaneio 11.
 - [ ] Processamentos anteriores à V31 (sem `idembalagem`) não entram no saldo do romaneio.
 - [x] Impressão/PDF do romaneio (feito em 04/11, ver Histórico).
 - [ ] O PDF usa a Calibri do Windows (`C:\Windows\Fonts`). Em servidor sem essa fonte, cai para Helvetica (o layout se mantém, mas a fonte muda).
@@ -91,7 +91,7 @@ Observação: romaneios ABERTO entram com a venda parcial, porque os itens sem p
     - o histórico guarda data, usuário e motivo;
     - quitar R$ 1.000 depois do estorno → FINALIZADO com pago 1.000 (o estornado não conta); estornar → PENDENTE;
     - `?pendentes=` com saldo correto.
-  - Teste da tela no Chrome pendente (extensão desconectada).
+  - Tela conferida pelo Gerente no navegador do app (a extensão do Chrome estava fora). Dados de teste apagados; o romaneio real 2026-000001 não foi tocado.
 - 2026-11-04: **documento do romaneio (visualizar, imprimir e baixar PDF)**, no modelo do usuário, a pedido do Gerente.
   - **V37:** transporte e NF em `romaneio`. Bean, DAO (validação e gravação) e controller com os 9 campos. Bloco "Transporte e nota fiscal" no MR1, com motorista e placa movidos para ele e uma lista de sugestões de tipo de veículo.
   - **Documento:** `RomaneioDAO.documento(id)`, `romaneioDocumento.jsp` (A4, CSS de impressão), `Service/RomaneioDocumentoPdf` e `GET ?pdf=`. Botões na lista e no MR1.
