@@ -32,7 +32,7 @@ Desde a V28 também guarda o **preço da caixa de colheita, por alimento e por �
     - `POR_CAIXA`: `valordespesascustos` = R$ por caixa/embalagem vendida.
   - `aplica_romaneio boolean NOT NULL DEFAULT false` — a despesa aparece no Romaneio.
   - Dados iniciais (só se a descrição ainda não existisse; `GERAL`, `VARIAVEL`, tipo "Venda", `aplica_romaneio = true`): "Comissão de venda" (`PERCENTUAL_VENDA`, 18, unidade `%`), "Frete por embalagem" (`POR_CAIXA`, 0, `cx`), "Vale (adiantamento motorista/frete)" (`FIXO`, 0, `un`). Na base local ficaram com ids 22, 23 e 24.
-  - O custo da embalagem no Romaneio (caixas × preço de compra) **não** vem daqui: vem do cadastro de embalagens da Colheita.
+  - O custo da embalagem no Romaneio (caixas × preço de compra) **não** vem daqui: vem do módulo Embalagem (V34).
 
 ## Dependências
 - **Diário de Campo**: `diario_despesa` referencia `despesascusto`; `DiarioCampoDAO` lê esta tabela. A lista (GET sem parâmetros) **só ganhou campos** (ver abaixo) — nada foi renomeado/removido.
@@ -110,7 +110,10 @@ Erros: HTTP 400 `{"ok":false,"msg":"<regra>","target":...}` (ex.: `idAlimento e 
 - [ ] Modal de **atualização** não permite trocar categoria/alimento/área/tipo (só descrição, unidade, valor, tipo, classificação). Para mudar a chave: excluir e recadastrar.
 - [x] Dados de teste (ids 6, 7, 9, 10 e 16) apagados em 2026-10-25 pelo Gerente Geral, a pedido do usuário.
 
+- [ ] (fora do módulo, só registro) `ProducaoCaixaDAO.SQL_EMBALAGENS` (Perfil Produção) ainda faz `LEFT JOIN despesascusto` por `colheita_processamento_embalagem.iddespesascusto` para pegar o nome da embalagem. Não depende da categoria e, sem registros EMBALAGEM, só devolve `nome` nulo; o nome correto agora vem de `embalagem` (`idembalagem`). Levar à conversa do Perfil Produção se quiser trocar.
+
 ## Histórico
+- 2026-12-02 — **V39**: removida a categoria `EMBALAGEM` (CHECK recriado com `GERAL | CAIXA_COLHEITA`; 0 registros afetados). Código removido: `listarEmbalagens` (DAO), GET `?embalagens=1`, `CATEGORIA_EMBALAGEM` (bean), suporte a EMBALAGEM em `registrarPrecoCaixa`/`validarCategoriaCaixa`/`tipoCaixaPadrao` e no JS (`dcRotuloCategoria`, `alternarCamposCaixaDespesasCustos`). Grep antes: nenhum uso fora do módulo (o `?embalagens=1` da Colheita é do `ControllerColheita`).
 - 2026-09-07 — corrigido update sempre bloqueado; adicionada classificação Fixo/Variável (V23).
 - 2026-11-02 — **V32** (pacote Romaneio, onda A): `forma_calculo` (FIXO / PERCENTUAL_VENDA / POR_CAIXA) e `aplica_romaneio`, com 3 despesas de venda iniciais (Comissão 18%, Frete por embalagem, Vale). DAO `listarRomaneio`, GET `?romaneio=1`; create/update aceitam os campos novos. Tela: "Forma de cálculo" + "Usar no Romaneio" nos dois modais (prefixo do valor muda para `%` ou `R$/cx`), coluna Cálculo com badge Romaneio e valor exibido como `18,00 %` ou `R$ x /cx`. Categoria `EMBALAGEM` retirada do select (obsoleta; o preço passa para o cadastro de embalagens da Colheita). Verificado no navegador: cadastro, edição, validação do percentual, update antigo sem os campos novos preservando-os e GET `?romaneio=1`. Registro de teste apagado.
 - 2026-10-25 — **V28**: categoria GERAL/CAIXA_COLHEITA/EMBALAGEM + alimento/área/tipo de caixa com chave única parcial; DAO `buscarPrecoCaixa`/`registrarPrecoCaixa` (upsert)/`listarEmbalagens` (com e sem `Connection`); endpoints `precoCaixa`, `embalagens`, `tiposCaixa`, `registrarPrecoCaixa`; tela com campo Categoria (Alimento, Área, Tipo de caixa com "Outro (digitar)") e coluna Categoria. Botões Editar/Excluir passam só o id (antes embutiam textos do banco no `onclick`). Verificado no navegador e via fetch.
