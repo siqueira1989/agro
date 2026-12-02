@@ -542,7 +542,7 @@ function dcEsc(v) {
 
 /** Rótulo da categoria (V28). Usado em: despesascustos.jsp */
 function dcRotuloCategoria(cat) {
-    return cat === 'CAIXA_COLHEITA' ? 'Caixa de colheita' : (cat === 'EMBALAGEM' ? 'Embalagem' : 'Geral');
+    return cat === 'CAIXA_COLHEITA' ? 'Caixa de colheita' : 'Geral';   // EMBALAGEM removida na V39
 }
 
 /** Editar a partir do cache da tabela. Usado em: despesascustos.jsp */
@@ -608,8 +608,8 @@ function carregarSelectsCaixaDespesasCustos() {
 }
 
 /**
- * Mostra/oculta Alimento/Área/Tipo conforme a Categoria. Caixa de colheita fixa CONTENTOR;
- * Embalagem esconde o CONTENTOR. Caixas/embalagens sugerem unidade "un" e classificação Variável.
+ * Mostra/oculta Alimento/Área/Tipo conforme a Categoria. Caixa de colheita fixa CONTENTOR e
+ * sugere unidade "un" e classificação Variável.
  * Usado em: despesascustos.jsp
  */
 function alternarCamposCaixaDespesasCustos() {
@@ -619,17 +619,11 @@ function alternarCamposCaixaDespesasCustos() {
     if (!caixa) return;
 
     const $tipo = $('#dcTipoCaixa');
-    $tipo.find('option[value="CONTENTOR"]').prop('hidden', cat === 'EMBALAGEM');
-    if (cat === 'CAIXA_COLHEITA') {
-        $tipo.val('CONTENTOR').prop('disabled', true);
-    } else {
-        $tipo.prop('disabled', false);
-        if ($tipo.val() === 'CONTENTOR') $tipo.val('');
-    }
+    $tipo.val('CONTENTOR').prop('disabled', true);
     $('#dcTipoCaixaOutro').toggleClass('d-none', $tipo.val() !== '__OUTRO__');
 
     if (!$('#unidade').val()) $('#unidade').val('un');
-    if (!$('#tipo').val()) $('#tipo').val(cat === 'CAIXA_COLHEITA' ? 'Caixa colheita' : 'Embalagem');
+    if (!$('#tipo').val()) $('#tipo').val('Caixa colheita');
     $('#classificacao').val('VARIAVEL');
 }
 
@@ -7956,20 +7950,49 @@ function rmHistorico(id) {
             var outros = (p.itens || []).filter(function (i) { return i.idRomaneio !== Number(id); });
             var detHtml = rmEsc(det.join(' · '));
             if (outros.length) detHtml += '<div class="small text-muted">Dividido com: ' + outros.map(function (i) { return rmEsc(i.numero) + ' (' + rmMoeda(i.valor) + ')'; }).join(', ') + '</div>';
-            $b.append('<tr><td>' + formatarData(p.dataPagamento) + '</td><td>' + rmEsc(RM_FORMAS_PAG[p.forma] || p.forma) + '</td>' +
-                '<td class="small">' + (detHtml || '—') + '</td><td class="text-end">' + rmMoeda(p.valor) + '</td>' +
-                '<td class="text-end fw-semibold">' + rmMoeda(p.valorNoRomaneio) + '</td>' +
-                '<td class="text-end"><button class="btn btn-sm btn-outline-danger" onclick="rmEstornar(' + Number(p.idPagamento) + ',' + Number(id) + ',' + (outros.length) + ')">' +
-                '<i class="fas fa-rotate-left me-1"></i>Estornar</button></td></tr>');
+            // V38: estornado fica no histórico, riscado, com quando, quem e por quê (não conta no pago).
+            var est = !!p.estornadoEm, risco = est ? ' text-decoration-line-through text-muted' : '';
+            var estHtml = est ? '<div class="small text-danger mt-1"><span class="badge bg-danger me-1">Estornado</span>em ' + rmEsc(p.estornadoEm) +
+                (p.estornadoPor ? ' por ' + rmEsc(p.estornadoPor) : '') + ' — motivo: ' + rmEsc(p.motivoEstorno || '') + '</div>' : '';
+            var acao = est ? '<span class="text-muted small">—</span>'
+                : '<button class="btn btn-sm btn-outline-danger" onclick="rmEstornarAbrir(' + Number(p.idPagamento) + ',' + Number(id) + ',' + (outros.length) + ')">' +
+                  '<i class="fas fa-rotate-left me-1"></i>Estornar</button>';
+            $b.append('<tr' + (est ? ' class="table-light"' : '') + '><td class="' + risco + '">' + formatarData(p.dataPagamento) + '</td>' +
+                '<td class="' + risco + '">' + rmEsc(RM_FORMAS_PAG[p.forma] || p.forma) + '</td>' +
+                '<td class="small"><span class="' + risco + '">' + (detHtml || '—') + '</span>' + estHtml + '</td>' +
+                '<td class="text-end' + risco + '">' + rmMoeda(p.valor) + '</td>' +
+                '<td class="text-end fw-semibold' + risco + '">' + rmMoeda(p.valorNoRomaneio) + '</td>' +
+                '<td class="text-end">' + acao + '</td></tr>');
+            if (!est) $b.append('<tr class="d-none rh-estorno" data-pag="' + Number(p.idPagamento) + '"><td colspan="6" class="bg-light">' +
+                '<div class="small mb-1">' + (outros.length ? 'Este pagamento também foi distribuído para ' + outros.length + ' outro(s) romaneio(s), que também serão estornados. ' : '') +
+                'O pagamento fica no histórico como estornado e o romaneio volta para Pendente.</div>' +
+                '<div class="d-flex gap-2"><input type="text" class="form-control form-control-sm rh-motivo" maxlength="200" placeholder="Motivo do estorno (obrigatório)">' +
+                '<button class="btn btn-sm btn-danger text-nowrap rh-confirmar">Confirmar estorno</button>' +
+                '<button class="btn btn-sm btn-secondary rh-voltar">Cancelar</button></div></td></tr>');
+        });
+        $b.find('.rh-voltar').on('click', function () { $(this).closest('tr').addClass('d-none'); });
+        $b.find('.rh-confirmar').on('click', function () {
+            var $tr = $(this).closest('tr');
+            rmEstornar(Number($tr.data('pag')), Number(id), $tr.find('.rh-motivo').val());
         });
     }).fail(function (xhr) { rmAlerta('#rhAlerta', rmEsc(rmMsgXhr(xhr, 'Erro ao carregar os pagamentos.'))); });
 }
 
-function rmEstornar(idPagamento, idRomaneio, qtdOutros) {
-    var aviso = 'Estornar este pagamento?' + (qtdOutros ? ' Ele também foi distribuído para ' + qtdOutros + ' outro(s) romaneio(s), que também serão estornados.' : '')
-        + ' O romaneio volta para Pendente.';
-    if (!confirm(aviso)) return;
-    rmPost({ acao: 'estornar', idPagamento: idPagamento, target: '#rhAlerta' }).done(function (res) {
+/** Abre, abaixo do pagamento, a linha que pede o motivo do estorno. */
+function rmEstornarAbrir(idPagamento) {
+    $('#rhBody .rh-estorno').addClass('d-none');
+    var $tr = $('#rhBody .rh-estorno[data-pag="' + Number(idPagamento) + '"]').removeClass('d-none');
+    $tr.find('.rh-motivo').val('').removeClass('is-invalid').trigger('focus');
+}
+
+function rmEstornar(idPagamento, idRomaneio, motivo) {
+    motivo = String(motivo || '').trim();
+    if (!motivo) {
+        $('#rhBody .rh-estorno[data-pag="' + Number(idPagamento) + '"] .rh-motivo').addClass('is-invalid').trigger('focus');
+        rmAlerta('#rhAlerta', 'Informe o motivo do estorno.');
+        return;
+    }
+    rmPost({ acao: 'estornar', idPagamento: idPagamento, motivo: motivo, target: '#rhAlerta' }).done(function (res) {
         $.getJSON(AGRO_CTX + '/ControllerRomaneio', function (lista) {
             (lista || []).forEach(function (r) { rmLista[r.idRomaneio] = r; });
             rmHistorico(idRomaneio);

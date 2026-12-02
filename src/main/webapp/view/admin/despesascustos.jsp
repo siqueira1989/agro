@@ -93,7 +93,7 @@
             <select id="dcCategoria" name="categoria" class="form-select">
               <option value="GERAL">Geral</option>
               <option value="CAIXA_COLHEITA">Caixa de colheita</option>
-              <%-- EMBALAGEM obsoleta (preço de embalagem mora no cadastro de embalagens da Colheita); só leitura. --%>
+              <%-- EMBALAGEM removida na V39 (preço de embalagem mora no módulo Embalagem). --%>
             </select>
             <small class="text-muted">Caixa de colheita: preço por alimento e área, usado no Diário de Campo.</small>
           </div>

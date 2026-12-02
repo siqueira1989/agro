@@ -28,10 +28,10 @@ public class DespesasCustos {
 
     public static final String CATEGORIA_GERAL = "GERAL";
     public static final String CATEGORIA_CAIXA_COLHEITA = "CAIXA_COLHEITA";
-    public static final String CATEGORIA_EMBALAGEM = "EMBALAGEM";
+    /* EMBALAGEM removida na V39 (preço de embalagem mora no módulo Embalagem). */
 
     public static boolean isCategoriaValida(String c) {
-        return CATEGORIA_GERAL.equals(c) || CATEGORIA_CAIXA_COLHEITA.equals(c) || CATEGORIA_EMBALAGEM.equals(c);
+        return CATEGORIA_GERAL.equals(c) || CATEGORIA_CAIXA_COLHEITA.equals(c);
     }
 
     public String getCategoria() { return categoria; }

@@ -34,7 +34,7 @@ public class DespesasCustosServlet extends HttpServlet {
         writeJson(resp, status, ok, msg, target, null);
     }
 
-    /** Mesmo padrão {ok,msg,target} com campos extras (ex.: encontrado, registro, embalagens). */
+    /** Mesmo padrão {ok,msg,target} com campos extras (ex.: encontrado, registro, despesas). */
     private void writeJson(HttpServletResponse resp, int status, boolean ok, String msg, String target,
                            Map<String, Object> extras) throws IOException {
         resp.setContentType("application/json");
@@ -123,7 +123,7 @@ public class DespesasCustosServlet extends HttpServlet {
                 return;
             }
 
-            // V28: categoria (GERAL padrão). Caixa/embalagem exige alimento, área e tipo.
+            // V28: categoria (GERAL padrão). Caixa de colheita exige alimento e área (tipo vazio = CONTENTOR).
             String categoria = request.getParameter("categoria");
             categoria = isBlank(categoria) ? DespesasCustos.CATEGORIA_GERAL : categoria.trim().toUpperCase();
             if (!DespesasCustos.isCategoriaValida(categoria)) {
@@ -256,7 +256,7 @@ public class DespesasCustosServlet extends HttpServlet {
     }
 
     /* ============================================================
-       V28 — Preço de caixa/embalagem por alimento e área.
+       V28 — Preço de caixa de colheita por alimento e área (EMBALAGEM removida na V39).
        Contrato documentado em docs/modulos/despesas-custos.md.
        ============================================================ */
 
@@ -284,7 +284,6 @@ public class DespesasCustosServlet extends HttpServlet {
         }
     }
 
-    /** GET ?embalagens=1&idAlimento=&idArea= → {ok,msg,target,embalagens:[...]} */
     /* ============================================================
        V32 — despesas de venda do Romaneio (forma_calculo, aplica_romaneio).
        ============================================================ */
@@ -328,25 +327,6 @@ public class DespesasCustosServlet extends HttpServlet {
         bean.setAplicaRomaneio(isBlank(aplica)
                 ? existente != null && existente.isAplicaRomaneio()
                 : "true".equalsIgnoreCase(aplica.trim()) || "1".equals(aplica.trim()) || "on".equalsIgnoreCase(aplica.trim()));
-    }
-
-    private void handleListarEmbalagens(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        try {
-            Integer idAlimento = parseIntOuNull(request.getParameter("idAlimento"));
-            Integer idArea = parseIntOuNull(request.getParameter("idArea"));
-            if (idAlimento == null || idArea == null) {
-                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "idAlimento e idArea são obrigatórios.", "page");
-                return;
-            }
-            List<DespesasCustos> lista = despesasCustosDAO.listarEmbalagens(idAlimento, idArea);
-            Map<String, Object> extras = new HashMap<>();
-            extras.put("embalagens", lista);
-            writeJson(response, HttpServletResponse.SC_OK, true,
-                    lista.isEmpty() ? "Nenhuma embalagem cadastrada para este alimento/área." : "", "page", extras);
-        } catch (SQLException e) {
-            String cod = Util.LogUtil.erro(DespesasCustosServlet.class, "Falha ao listar embalagens.", e);
-            writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false, "Erro ao listar embalagens: " + cod, "page");
-        }
     }
 
     /** GET ?tiposCaixa=1 → {ok,msg,target,tipos:[{codigo,rotulo,cargo}]} — sugestões do enum TipoCaixa. */
