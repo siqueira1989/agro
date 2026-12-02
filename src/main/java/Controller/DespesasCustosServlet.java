@@ -68,7 +68,6 @@ public class DespesasCustosServlet extends HttpServlet {
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         if (request.getParameter("romaneio") != null) { handleListarRomaneio(response); return; }
         if (request.getParameter("precoCaixa") != null) { handleBuscarPrecoCaixa(request, response); return; }
-        if (request.getParameter("embalagens") != null) { handleListarEmbalagens(request, response); return; }
         if (request.getParameter("tiposCaixa") != null) { handleTiposCaixa(response); return; }
         try {
             List<DespesasCustos> despesasCustosList = despesasCustosDAO.listAll();
@@ -139,10 +138,6 @@ public class DespesasCustosServlet extends HttpServlet {
                 tipoCaixa = request.getParameter("tipoCaixa");
                 if (idAlimento == null || idArea == null) {
                     writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "Selecione o alimento e a área de produção.", "modalCadastro");
-                    return;
-                }
-                if (DespesasCustos.CATEGORIA_EMBALAGEM.equals(categoria) && isBlank(tipoCaixa)) {
-                    writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "Informe o tipo de embalagem.", "modalCadastro");
                     return;
                 }
                 tipoCaixa = isBlank(tipoCaixa) ? "CONTENTOR" : DespesasCustosDAO.normalizarTipoCaixa(tipoCaixa);

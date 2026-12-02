@@ -246,7 +246,7 @@ public class RomaneioDAO {
         return out;
     }
 
-    /** Histórico de pagamentos de um romaneio (com o quanto de cada pagamento foi para ele). */
+    /** Histórico de pagamentos de um romaneio (com o quanto de cada pagamento foi para ele), inclusive os estornados (V38). */
     public List<RomaneioPagamento> pagamentosDoRomaneio(int idRomaneio) throws SQLException {
         String sql = "SELECT pg.*, pa.nomepessoa, pi.valor AS valor_no_romaneio FROM romaneio_pagamento_item pi "
                 + "JOIN romaneio_pagamento pg ON pg.idpagamento = pi.idpagamento "
@@ -268,6 +268,10 @@ public class RomaneioDAO {
                         Date bp = rs.getDate("bom_para"); p.setBomPara(bp == null ? null : bp.toLocalDate());
                         p.setObservacao(rs.getString("observacao"));
                         p.setValorNoRomaneio(rs.getBigDecimal("valor_no_romaneio"));
+                        Timestamp est = rs.getTimestamp("estornado_em");
+                        p.setEstornadoEm(est == null ? null : est.toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")));
+                        p.setEstornadoPor(rs.getString("estornado_por"));
+                        p.setMotivoEstorno(rs.getString("motivo_estorno"));
                         out.add(p);
                     }
                 }
@@ -578,23 +582,34 @@ public class RomaneioDAO {
         }
     }
 
-    /** Estorna (exclui) o pagamento inteiro; os romaneios dele voltam a PENDENTE com o saldo de volta. */
-    public List<String> estornarPagamento(int idPagamento) throws SQLException {
+    /**
+     * Estorna o pagamento inteiro (todas as partes) guardando a trilha (V38): marca estornado_em, estornado_por
+     * e motivo_estorno, sem apagar nada. As partes deixam de contar para valor_pago e os romaneios afetados
+     * voltam a PENDENTE com o saldo de volta. Motivo obrigatório; não estorna duas vezes.
+     */
+    public List<String> estornarPagamento(int idPagamento, String usuario, String motivo) throws SQLException {
+        motivo = limpar(motivo, 200, "Motivo do estorno");
+        if (motivo == null) throw new IllegalArgumentException("Informe o motivo do estorno.");
+        usuario = usuario == null || usuario.isBlank() ? null : (usuario.trim().length() > 80 ? usuario.trim().substring(0, 80) : usuario.trim());
         try (Connection c = new PostgresConnection().getConnection()) {
             c.setAutoCommit(false);
             try {
                 List<Integer> ids = new ArrayList<>();
-                try (PreparedStatement st = c.prepareStatement("SELECT 1 FROM romaneio_pagamento WHERE idpagamento=? FOR UPDATE")) {
+                try (PreparedStatement st = c.prepareStatement("SELECT estornado_em FROM romaneio_pagamento WHERE idpagamento=? FOR UPDATE")) {
                     st.setInt(1, idPagamento);
-                    try (ResultSet rs = st.executeQuery()) { if (!rs.next()) throw new IllegalArgumentException("Pagamento não encontrado."); }
+                    try (ResultSet rs = st.executeQuery()) {
+                        if (!rs.next()) throw new IllegalArgumentException("Pagamento não encontrado.");
+                        if (rs.getTimestamp(1) != null) throw new IllegalArgumentException("Este pagamento já foi estornado.");
+                    }
                 }
                 try (PreparedStatement st = c.prepareStatement("SELECT r.idromaneio FROM romaneio r JOIN romaneio_pagamento_item pi "
                         + "ON pi.idromaneio = r.idromaneio WHERE pi.idpagamento=? ORDER BY r.idromaneio FOR UPDATE OF r")) {
                     st.setInt(1, idPagamento);
                     try (ResultSet rs = st.executeQuery()) { while (rs.next()) ids.add(rs.getInt(1)); }
                 }
-                try (PreparedStatement st = c.prepareStatement("DELETE FROM romaneio_pagamento WHERE idpagamento=?")) {
-                    st.setInt(1, idPagamento); st.executeUpdate();
+                try (PreparedStatement st = c.prepareStatement("UPDATE romaneio_pagamento SET estornado_em=now(), estornado_por=?, "
+                        + "motivo_estorno=? WHERE idpagamento=?")) {
+                    st.setString(1, usuario); st.setString(2, motivo); st.setInt(3, idPagamento); st.executeUpdate();
                 }
                 List<String> numeros = new ArrayList<>();
                 for (Integer id : ids) { recalcularPago(c, id); numeros.add(buscar(c, id, false).getNumero()); }
@@ -607,13 +622,18 @@ public class RomaneioDAO {
 
     /* ============================== AUXILIARES ============================== */
 
-    /** valor_pago = Σ partes dos pagamentos; FINALIZADO quando cobre o líquido, senão PENDENTE. */
+    /**
+     * valor_pago = Σ partes dos pagamentos NÃO estornados (V38); FINALIZADO quando cobre o líquido, senão PENDENTE.
+     * É o único ponto que grava valor_pago: lista, cards, ?pendentes= e a Safra leem esse campo.
+     */
     private void recalcularPago(Connection c, int idRomaneio) throws SQLException {
         try (PreparedStatement st = c.prepareStatement("UPDATE romaneio r SET valor_pago = x.pago, "
                 + "status = CASE WHEN r.status IN ('PENDENTE','FINALIZADO') THEN "
                 + "  CASE WHEN x.pago >= r.valor_liquido AND r.valor_liquido > 0 THEN 'FINALIZADO' ELSE 'PENDENTE' END "
                 + "  ELSE r.status END, atualizado_em = now() "
-                + "FROM (SELECT COALESCE(SUM(valor),0) AS pago FROM romaneio_pagamento_item WHERE idromaneio=?) x "
+                + "FROM (SELECT COALESCE(SUM(pi.valor),0) AS pago FROM romaneio_pagamento_item pi "
+                + "      JOIN romaneio_pagamento pg ON pg.idpagamento = pi.idpagamento "
+                + "      WHERE pi.idromaneio=? AND pg.estornado_em IS NULL) x "
                 + "WHERE r.idromaneio=?")) {
             st.setInt(1, idRomaneio); st.setInt(2, idRomaneio); st.executeUpdate();
         }

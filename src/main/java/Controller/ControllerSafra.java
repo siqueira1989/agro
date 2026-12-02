@@ -90,10 +90,9 @@ writeJson(resp, 500, false, "Erro ao carregar safra: " + cod);
                 }
                 default: writeJson(resp, 400, false, "Ação inválida.");
             }
-        } catch (SafraDAO.AreaInvalidaException e) {
-            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
-            String cod = Util.LogUtil.erro(ControllerSafra.class, "Falha tratada em ControllerSafra.", e);
-            writeJson(resp, 400, false, cod);
+        } catch (SafraDAO.AreaInvalidaException | SafraDAO.SobreposicaoException e) {
+            // Erros de negócio: a mensagem (talhão, área, safra em conflito e datas) é para o usuário.
+            writeJson(resp, 400, false, e.getMessage());
         } catch (Exception e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
             String cod = Util.LogUtil.erro(ControllerSafra.class, "Falha tratada em ControllerSafra.", e);

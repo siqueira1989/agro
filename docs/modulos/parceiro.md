@@ -9,8 +9,8 @@
 | Controller | `Controller/ControllerParceiro.java` — URL `/ControllerParceiro` |
 | DAO | `Model/Dao/ParceiroDAO.java` |
 | Model | `Parceiro.java`, `TipoParceiro.java` (bases `Pessoa`, `PessoaCnpj`, `PessoaFisica` são compartilhadas — ver núcleo) |
-| View | `parceiro.jsp`, `CadastroParceiro.jsp`, `AtualizarParceiro.jsp` |
-| JS | `main.js` → seção `MÓDULO PARCEIRO` + blocos `parceiro.jsp`, `CadastroParceiro.jsp`, `AtualizarParceiro.jsp` (ViaCEP) |
+| View | `parceiro.jsp`, `CadastroParceiro.jsp` |
+| JS | `main.js` → seção `MÓDULO PARCEIRO` + blocos `parceiro.jsp`, `CadastroParceiro.jsp` (ViaCEP) |
 
 **Ações:** `create`, `dados`, `update`, `delete`.
 
@@ -25,10 +25,10 @@
 
 ## Pendências
 - [x] Testado em 2026-11-04 (cadastro e edição com CEP gravam logradouro, bairro, cidade, UF).
-- [ ] `AtualizarParceiro.jsp` não compila (HTTP 500: usa `parceiro.getEndereco()`, que não existe mais). Página órfã — nenhum menu/botão leva a ela; a edição é pelo modal de `parceiro.jsp`. Mantida por decisão do usuário em 2026-11-02.
 - [ ] —
 
 ## Histórico
 
+- 2026-12-02: removida a página órfã `AtualizarParceiro.jsp` (HTTP 500) e o bloco dela no `main.js` (`pesquisacep`, `meu_callback`, `limpa_formulario_cep_atualizarParceiro`, máscaras); a edição segue pelo modal de `parceiro.jsp`. Autorizado pelo usuário.
 - 2026-11-04: endereço completo gravado (V36: logradouro, bairro, cidade, uf); campos do ViaCEP agora editáveis em `parceiro.jsp` e `CadastroParceiro.jsp`; create/update/GET incluem os campos. Edição só chama o ViaCEP se o cadastro não tem endereço gravado. Pedido do Gerente para o Romaneio. Corrigido junto: `carregarDadosParceiro` e o redirecionamento pós-cadastro não usavam `AGRO_CTX` (404 sob /agro).
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)

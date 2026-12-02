@@ -40,7 +40,7 @@ import java.util.Map;
  * POST acao=cancelar   → {idRomaneio}
  * POST acao=pagar      → {idParceiro, data, forma, valor, banco?, numeroCheque?, emitente?, bomPara?, observacao?,
  *                         itens[{idRomaneio, valor}]} → {ok, msg, target, idPagamento}
- * POST acao=estornar   → {idPagamento}
+ * POST acao=estornar   → {idPagamento, motivo} — marca o pagamento como estornado (V38), com o usuário da sessão
  */
 public class ControllerRomaneio extends HttpServlet {
 
@@ -101,7 +101,7 @@ public class ControllerRomaneio extends HttpServlet {
                 case "estornar": {
                     int id = getInt(jo, "idPagamento");
                     if (id == 0) { writeJson(resp, 400, false, "Pagamento não informado.", target); return; }
-                    List<String> numeros = dao.estornarPagamento(id);
+                    List<String> numeros = dao.estornarPagamento(id, usuarioLogado(req), getStr(jo, "motivo"));
                     writeJson(resp, 200, true, "Pagamento estornado (romaneio(s) " + String.join(", ", numeros) + ").", target);
                     break;
                 }
@@ -218,6 +218,17 @@ public class ControllerRomaneio extends HttpServlet {
             resp.reset();
             writeJson(resp, 500, false, Util.LogUtil.mensagemUsuario("gerar o PDF do romaneio", cod), "page");
         }
+    }
+
+    /** Quem está logado (usuário de acesso, ou o nome), para a trilha do estorno. */
+    private String usuarioLogado(HttpServletRequest req) {
+        jakarta.servlet.http.HttpSession s = req.getSession(false);
+        Object u = s == null ? null : s.getAttribute("usuarioLogado");
+        if (!(u instanceof Model.Model.Pessoa)) return null;
+        Model.Model.Pessoa p = (Model.Model.Pessoa) u;
+        String login = p.getUsuarioPessoa(), nome = p.getNomePessoa();
+        if (login != null && !login.isBlank()) return nome != null && !nome.isBlank() && !nome.equals(login) ? login + " (" + nome + ")" : login;
+        return nome;
     }
 
     private int intParam(HttpServletRequest req, String k) {

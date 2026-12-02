@@ -70,7 +70,7 @@ const DT_IDIOMA_URL = 'https://cdn.datatables.net/plug-ins/2.1.6/i18n/pt-BR.json
 /**
  * Valida formato de e-mail.
  * Usado em: todas as páginas que possuem input[type="email"] (ColaboCadastro.jsp,
- *           CadastroParceiro.jsp, Colaboradores.jsp, AtualizarParceiro.jsp, etc.)
+ *           CadastroParceiro.jsp, Colaboradores.jsp, etc.)
  */
 function isEmailValido(email) {
     if (!email) return false;
@@ -298,7 +298,7 @@ function exibirDecimalNatural(n, casasMax) {
 
 /**
  * Consulta o ViaCEP e preenche os campos #logradouro, #bairro, #cidade, #uf.
- * Usado em: ColaboCadastro.jsp, CadastroParceiro.jsp, AtualizarParceiro.jsp
+ * Usado em: ColaboCadastro.jsp, CadastroParceiro.jsp
  */
 function preencherEnderecoViaCep(cep) {
     if (!cep) return;
@@ -2108,58 +2108,6 @@ $(document).ready(function () {
         $('#kpiAreas').text(Array.isArray(lista) ? lista.length : 0);
     });
 });
-
-/* ========== AtualizarParceiro.jsp ========== */
-$(document).ready(function () {
-    if (!$('#cnpjPessoaCnpj').length) return;
-
-    $('#telefonepessoa').mask('(00) 00000-0000');
-    $('#cnpjPessoaCnpj').mask('00.000.000/0000-00');
-    $('#inscricaoEstadualPessoaCnpj').mask('000.000.000.000');
-    $('#cep').mask('00000-000');
-});
-
-/** Limpa os campos de endereço do formulário quando o CEP não é encontrado. Usado em: AtualizarParceiro.jsp */
-function limpa_formulario_cep_atualizarParceiro() {
-    $('#endereco').val('');
-    $('#bairro').val('');
-    $('#cidade').val('');
-    $('#estado').val('');
-}
-
-/** Callback JSONP do ViaCEP; preenche os campos de endereço ou exibe alerta se CEP inválido. Usado em: AtualizarParceiro.jsp */
-function meu_callback(conteudo) {
-    if (!('erro' in conteudo)) {
-        $('#endereco').val(conteudo.logradouro);
-        $('#bairro').val(conteudo.bairro);
-        $('#cidade').val(conteudo.localidade);
-        $('#estado').val(conteudo.uf);
-    } else {
-        limpa_formulario_cep_atualizarParceiro();
-        alert('CEP não encontrado.');
-    }
-}
-
-/** Valida o CEP digitado e injeta script JSONP do ViaCEP para preenchimento automático do endereço. Chamado via onblur no campo CEP. Usado em: AtualizarParceiro.jsp */
-function pesquisacep(valor) {
-    var cep = valor.replace(/\D/g, '');
-    if (cep !== '') {
-        if (/^[0-9]{8}$/.test(cep)) {
-            $('#endereco').val('...');
-            $('#bairro').val('...');
-            $('#cidade').val('...');
-            $('#estado').val('...');
-            var script = document.createElement('script');
-            script.src = 'https://viacep.com.br/ws/' + cep + '/json/?callback=meu_callback';
-            document.body.appendChild(script);
-        } else {
-            limpa_formulario_cep_atualizarParceiro();
-            alert('Formato de CEP inválido.');
-        }
-    } else {
-        limpa_formulario_cep_atualizarParceiro();
-    }
-}
 
 /* ========== classificacao.jsp ========== */
 $(document).ready(function () {
@@ -6039,6 +5987,8 @@ function sfEditar(id) {
     });
 }
 function sfSalvar() {
+    // Limpa o erro da tentativa anterior; os campos digitados ficam como estão.
+    $('#alertaSafra').addClass('d-none').removeClass('alert-danger').text('');
     var talhoes = [], invalido = false;
     $('#sfTalhaoBody tr').each(function () {
         var idq = $(this).find('.sf-tq').val(); if (!idq) return;
@@ -6065,7 +6015,12 @@ function sfSalvar() {
     }
     $.ajax({ url: AGRO_CTX + '/ControllerSafra', method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(payload),
         success: function (res) { if (res.ok) { $('#modalSafra').modal('hide'); mostrarAlerta(res.msg, 'success', '#alerta'); sfCarregar(); } else $('#alertaSafra').removeClass('d-none').addClass('alert-danger').text(res.msg); },
-        error: function (xhr) { var m = 'Erro ao salvar safra.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} $('#alertaSafra').removeClass('d-none').addClass('alert-danger').text(m); } });
+        error: function (xhr) {
+            // Ex.: sobreposição de talhão (400) — o modal continua aberto com o que foi digitado.
+            var m = 'Erro ao salvar safra.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {}
+            var $a = $('#alertaSafra').removeClass('d-none').addClass('alert-danger').text(m);
+            try { $a[0].scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+        } });
 }
 
 /******************************************************************************************************/
@@ -7150,17 +7105,30 @@ function cpOpcoesPessoa(modo) {
         return modo === 'EMB' ? cpEhEmbalador(f) : (f.tipo === 'CLT' || f.tipo === 'DIARISTA' || f.tipo === 'EMPREITA');
     });
 }
-function cpHtmlPessoas(modo, selecionado) {
+/** Options do select de pessoa. `usados` (opcional, {idPessoa: true}) tira quem já está em OUTRA linha do modal
+ *  (grade ou por horas) — o Diário recusa o mesmo funcionário duas vezes na data (04/11). */
+function cpHtmlPessoas(modo, selecionado, usados) {
     var lista = cpOpcoesPessoa(modo);
     if (!lista.length) {
         return '<option value="">' + (modo === 'EMB' ? 'Nenhum embalador ativo na data' : 'Nenhum funcionário ativo na data') + '</option>';
     }
+    if (usados) lista = lista.filter(function (f) { return String(f.idPessoa) === String(selecionado) || !usados[f.idPessoa]; });
+    if (!lista.length) return '<option value="">Todos os ' + (modo === 'EMB' ? 'embaladores' : 'funcionários') + ' já foram lançados</option>';
     var h = '<option value="">Selecione</option>';
     lista.forEach(function (f) {
         h += '<option value="' + Number(f.idPessoa) + '" data-tipo="' + ceEsc(f.tipo) + '" data-ref="' + Number(f.custoRef || 0) +
             '" data-refextra="' + Number(f.custoRefExtra || 0) + '"' + (String(f.idPessoa) === String(selecionado) ? ' selected' : '') + '>' + ceEsc(f.nome) + '</option>';
     });
     return h;
+}
+/** Refaz os selects de pessoa (grade e por horas) sem oferecer quem já está em outra linha. */
+function cpAtualizarOpcoesPessoas() {
+    var $sels = $('#cpGradeBody .cp-epessoa, #cpFuncBody .cp-pessoa');
+    $sels.each(function () {
+        var $s = $(this), atual = $s.val(), usados = {};
+        $sels.not(this).each(function () { var v = $(this).val(); if (v) usados[v] = true; });
+        $s.html(cpHtmlPessoas($s.hasClass('cp-epessoa') ? 'EMB' : 'HORAS', atual, usados));
+    });
 }
 function cpPesoTxt(kg) { return Number(kg || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 }) + ' kg'; }
 
@@ -7208,6 +7176,7 @@ function cpNovaLinhaEmbalador(s) {
         '<td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger p-0 cp-eremover" title="Remover"><i class="fas fa-xmark"></i></button></td>';
     var $tr = $('<tr>' + tds + '</tr>');
     $('#cpGradeBody').append($tr);
+    cpAtualizarOpcoesPessoas();
     cpRecalcular();
     return $tr;
 }
@@ -7250,6 +7219,7 @@ function cpNovaLinha() {
         '<td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger p-0 cp-remover" title="Remover"><i class="fas fa-xmark"></i></button></td>' +
         '</tr>');
     $('#cpFuncBody').append($tr);
+    cpAtualizarOpcoesPessoas();
     cpRecalcular();
     return $tr;
 }
@@ -7323,7 +7293,8 @@ function cpAoMudarData() {
     cpCarregarFuncionarios().always(function () {
         $('#cpFuncBody .cp-pessoa').each(function () { $(this).html(cpHtmlPessoas('HORAS', $(this).val())); });
         cpRenderGrade(cpEstadoGrade());
-        cpAtualizarResponsavel();
+        cpAtualizarOpcoesPessoas();
+        cpRecalcular();
     });
 }
 
@@ -7334,6 +7305,18 @@ function cpColetar() {
     if (qtd <= 0) return { erro: 'Informe a quantidade processada (maior que zero).' };
     if (qtd > saldo + 0.0001) return { erro: 'A quantidade processada (' + ceQtd(qtd) + ') é maior que o saldo disponível (' + ceQtd(saldo) + ').' };
     if (!$('#cpGradeBody tr').length && !$('#cpFuncBody tr').length) return { erro: 'Adicione ao menos um embalador ou um funcionário por horas.' };
+    // Mesmo funcionário em duas linhas (grade e/ou por horas): o Diário recusaria (04/11). Avisa aqui, sem chamar o servidor.
+    var lugares = {}, nomes = {};
+    $('#cpGradeBody .cp-epessoa, #cpFuncBody .cp-pessoa').each(function () {
+        var id = $(this).val(); if (!id) return;
+        (lugares[id] = lugares[id] || []).push($(this).hasClass('cp-epessoa') ? 'embalador' : 'por horas');
+        nomes[id] = $(this).find(':selected').text();
+    });
+    var repetido = Object.keys(lugares).filter(function (id) { return lugares[id].length > 1; })[0];
+    if (repetido) {
+        return { erro: ceEsc(nomes[repetido]) + ' aparece mais de uma vez (' + lugares[repetido].join(' e ') + '). Cada funcionário entra uma só vez ' +
+            'no processamento: o mesmo embalador em várias embalagens fica na mesma linha da grade. Remova a linha repetida.' };
+    }
     var embalagens = [], funcionarios = [], erro = null, vistos = {};
     var porId = {};
     cpColunas.forEach(function (e) { porId[e.idEmbalagem] = e; });
@@ -7440,9 +7423,9 @@ function cpInitModal() {
     $('#cpData').off('change').on('change', cpAoMudarData);
     $('#cpConfirmar').off('click').on('click', cpConfirmar);
     $m.off('.cp')
-      .on('change.cp', '.cp-pessoa, .cp-epessoa', cpRecalcular)
+      .on('change.cp', '.cp-pessoa, .cp-epessoa', function () { cpAtualizarOpcoesPessoas(); cpRecalcular(); })
       .on('input.cp', '.cp-cel, .cp-horas', cpRecalcular)
-      .on('click.cp', '.cp-remover, .cp-eremover', function () { $(this).closest('tr').remove(); cpRecalcular(); });
+      .on('click.cp', '.cp-remover, .cp-eremover', function () { $(this).closest('tr').remove(); cpAtualizarOpcoesPessoas(); cpRecalcular(); });
 }
 
 function ceFinalizar(idLote) {

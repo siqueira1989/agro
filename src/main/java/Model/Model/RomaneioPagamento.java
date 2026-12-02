@@ -21,6 +21,10 @@ public class RomaneioPagamento {
     private String observacao;
     /** No histórico de UM romaneio: quanto deste pagamento foi para ele. */
     private BigDecimal valorNoRomaneio;
+    /** V38 — estorno com histórico: preenchido = estornado (não conta para valor_pago). Data já formatada dd/MM/yyyy HH:mm. */
+    private String estornadoEm;
+    private String estornadoPor;
+    private String motivoEstorno;
     private List<Item> itens = new ArrayList<>();
 
     public static class Item {
@@ -61,6 +65,12 @@ public class RomaneioPagamento {
     public void setObservacao(String observacao) { this.observacao = observacao; }
     public BigDecimal getValorNoRomaneio() { return valorNoRomaneio; }
     public void setValorNoRomaneio(BigDecimal valorNoRomaneio) { this.valorNoRomaneio = valorNoRomaneio; }
+    public String getEstornadoEm() { return estornadoEm; }
+    public void setEstornadoEm(String estornadoEm) { this.estornadoEm = estornadoEm; }
+    public String getEstornadoPor() { return estornadoPor; }
+    public void setEstornadoPor(String estornadoPor) { this.estornadoPor = estornadoPor; }
+    public String getMotivoEstorno() { return motivoEstorno; }
+    public void setMotivoEstorno(String motivoEstorno) { this.motivoEstorno = motivoEstorno; }
     public List<Item> getItens() { return itens; }
     public void setItens(List<Item> itens) { this.itens = itens; }
 }

@@ -25,12 +25,22 @@ public class SafraDAO {
         public AreaInvalidaException(String m) { super(m); }
     }
 
+    /**
+     * Erro de negócio: um talhão da safra já está em outra safra (não FINALIZADA) com período
+     * sobreposto. A mensagem cita o talhão, a outra safra e as datas — vai direto ao usuário.
+     */
+    public static class SobreposicaoException extends Exception {
+        public SobreposicaoException(String m) { super(m); }
+    }
+
     /* ======================= CRUD ======================= */
 
-    public int inserirCompleto(Safra s) throws SQLException, AreaInvalidaException {
+    public int inserirCompleto(Safra s) throws SQLException, AreaInvalidaException, SobreposicaoException {
         try (Connection c = new PostgresConnection().getConnection()) {
             c.setAutoCommit(false);
             try {
+                travarSobreposicao(c);
+                validarSobreposicao(c, 0, s.getStatus(), idsQuadras(s.getTalhoes()), s.getDataInicial(), s.getDataFinal());
                 int id;
                 String sql = "INSERT INTO safra (nome, id_cultura_principal, data_inicial, data_final, status, "
                         + "estimativa_producao, unidade_producao, despesas_fixas, id_area_producao) VALUES (?,?,?,?,?,?,?,?,?) RETURNING idsafra";
@@ -42,15 +52,17 @@ public class SafraDAO {
                 c.commit();
                 s.setIdSafra(id);
                 return id;
-            } catch (SQLException | AreaInvalidaException e) { c.rollback(); throw e; }
+            } catch (SQLException | AreaInvalidaException | SobreposicaoException e) { c.rollback(); throw e; }
             finally { c.setAutoCommit(true); }
         }
     }
 
-    public void atualizarCompleto(Safra s) throws SQLException, AreaInvalidaException {
+    public void atualizarCompleto(Safra s) throws SQLException, AreaInvalidaException, SobreposicaoException {
         try (Connection c = new PostgresConnection().getConnection()) {
             c.setAutoCommit(false);
             try {
+                travarSobreposicao(c);
+                validarSobreposicao(c, s.getIdSafra(), s.getStatus(), idsQuadras(s.getTalhoes()), s.getDataInicial(), s.getDataFinal());
                 String sql = "UPDATE safra SET nome=?, id_cultura_principal=?, data_inicial=?, data_final=?, status=?, "
                         + "estimativa_producao=?, unidade_producao=?, despesas_fixas=?, id_area_producao=? WHERE idsafra=?";
                 try (PreparedStatement st = c.prepareStatement(sql)) {
@@ -63,8 +75,55 @@ public class SafraDAO {
                 }
                 for (SafraTalhao t : s.getTalhoes()) inserirTalhao(c, s.getIdSafra(), t);
                 c.commit();
-            } catch (SQLException | AreaInvalidaException e) { c.rollback(); throw e; }
+            } catch (SQLException | AreaInvalidaException | SobreposicaoException e) { c.rollback(); throw e; }
             finally { c.setAutoCommit(true); }
+        }
+    }
+
+    /**
+     * Serializa as gravações de safra na transação corrente (lock consultivo liberado no
+     * commit/rollback): duas gravações simultâneas não passam juntas pela validação de sobreposição.
+     */
+    private void travarSobreposicao(Connection c) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT pg_advisory_xact_lock(hashtext('safra_sobreposicao'))")) {
+            ps.execute();
+        }
+    }
+
+    private static List<Integer> idsQuadras(List<SafraTalhao> talhoes) {
+        List<Integer> l = new ArrayList<>();
+        if (talhoes != null) for (SafraTalhao t : talhoes) l.add(t.getIdQuadra());
+        return l;
+    }
+
+    /**
+     * Regra de sobreposição: um talhão não pode estar em duas safras com períodos que se cruzam
+     * (inicio ≤ fim da outra E fim ≥ início da outra). Só contam safras PLANEJADA/EM_ANDAMENTO:
+     * uma FINALIZADA está encerrada (trava lançamentos e o resolverSafra já prefere as abertas),
+     * então pode haver uma safra nova começando antes do fim nominal de uma já finalizada. Pelo
+     * mesmo motivo, gravar uma safra como FINALIZADA não é bloqueado. idSafraAtual = 0 no create;
+     * no update, a própria safra não conta.
+     */
+    private void validarSobreposicao(Connection c, int idSafraAtual, String status, List<Integer> quadras,
+                                     LocalDate ini, LocalDate fim) throws SQLException, SobreposicaoException {
+        if ("FINALIZADA".equals(status) || quadras.isEmpty() || ini == null || fim == null) return;
+        String sql = "SELECT q.nome_quadra, o.nome, o.data_inicial, o.data_final FROM safra o "
+                + "JOIN safra_talhao ot ON ot.id_safra=o.idsafra JOIN quadra q ON q.idquadra=ot.id_quadra "
+                + "WHERE ot.id_quadra = ANY(?) AND o.idsafra <> ? AND o.status <> 'FINALIZADA' "
+                + "AND o.data_inicial <= ? AND o.data_final >= ? ORDER BY q.nome_quadra, o.data_inicial";
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setArray(1, c.createArrayOf("integer", quadras.toArray()));
+            ps.setInt(2, idSafraAtual);
+            ps.setDate(3, Date.valueOf(fim)); ps.setDate(4, Date.valueOf(ini));
+            ResultSet rs = ps.executeQuery();
+            if (!rs.next()) return;
+            java.time.format.DateTimeFormatter br = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+            String msg = "O talhão " + rs.getString(1) + " já está na safra '" + rs.getString(2) + "' ("
+                    + rs.getDate(3).toLocalDate().format(br) + " a " + rs.getDate(4).toLocalDate().format(br) + ").";
+            int outros = 0;
+            while (rs.next()) outros++;
+            if (outros > 0) msg += " Há mais " + outros + " conflito(s) de talhão nesse período.";
+            throw new SobreposicaoException(msg + " Ajuste o período ou retire o talhão.");
         }
     }
 
@@ -99,10 +158,23 @@ public class SafraDAO {
         }
     }
 
-    public void definirStatus(int idSafra, String status) throws SQLException {
-        try (Connection c = new PostgresConnection().getConnection();
-             PreparedStatement st = c.prepareStatement("UPDATE safra SET status=? WHERE idsafra=?")) {
-            st.setString(1, status); st.setInt(2, idSafra); st.executeUpdate();
+    /** Muda o status; voltar a PLANEJADA/EM_ANDAMENTO passa pela mesma regra de sobreposição. */
+    public void definirStatus(int idSafra, String status) throws SQLException, SobreposicaoException {
+        try (Connection c = new PostgresConnection().getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                travarSobreposicao(c);
+                Safra s = buscarPorId2(c, idSafra);
+                if (s != null) {
+                    validarSobreposicao(c, idSafra, status, idsQuadras(listarTalhoes(c, idSafra)),
+                            s.getDataInicial(), s.getDataFinal());
+                }
+                try (PreparedStatement st = c.prepareStatement("UPDATE safra SET status=? WHERE idsafra=?")) {
+                    st.setString(1, status); st.setInt(2, idSafra); st.executeUpdate();
+                }
+                c.commit();
+            } catch (SQLException | SobreposicaoException e) { c.rollback(); throw e; }
+            finally { c.setAutoCommit(true); }
         }
     }
 
@@ -163,7 +235,7 @@ public class SafraDAO {
         String sql = "SELECT s.idsafra, s.nome, s.status FROM safra s "
                 + "JOIN safra_talhao st ON st.id_safra=s.idsafra "
                 + "WHERE st.id_quadra=? AND ? BETWEEN s.data_inicial AND s.data_final "
-                + "ORDER BY CASE s.status WHEN 'EM_ANDAMENTO' THEN 0 WHEN 'PLANEJADA' THEN 1 ELSE 2 END LIMIT 1";
+                + "ORDER BY CASE s.status WHEN 'EM_ANDAMENTO' THEN 0 WHEN 'PLANEJADA' THEN 1 ELSE 2 END, s.idsafra LIMIT 1";
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement st = c.prepareStatement(sql)) {
             st.setInt(1, idQuadra); st.setDate(2, Date.valueOf(data));

@@ -233,9 +233,10 @@ public class DespesasCustosDAO {
     }
 
     /* ============================================================
-       V28 — Preço de caixa (colheita) e de embalagem (processamento),
-       por alimento e área. Contrato usado pelo Diário de Campo e pela
-       Colheita e Estoque: buscar → se null, pedir o valor ao usuário →
+       V28 — Preço de caixa de colheita (CAIXA_COLHEITA), por alimento
+       e área. Contrato usado pelo Diário de Campo (a categoria EMBALAGEM
+       foi removida na V39: o preço de embalagem mora no módulo
+       Embalagem): buscar → se null, pedir o valor ao usuário →
        registrar (upsert). As versões com Connection não abrem, não
        comitam e não fecham a conexão: rodam na transação do chamador.
        Regras inválidas (categoria, código, valor, alimento/área
@@ -284,7 +285,7 @@ public class DespesasCustosDAO {
         String cat = validarCategoriaCaixa(categoria);
         String tipo = tipoCaixaPadrao(cat, tipoCaixa);
         if (valor == null || valor.signum() <= 0 || valor.compareTo(new BigDecimal("99999999.99")) > 0) {
-            throw new IllegalArgumentException("Informe um valor maior que zero para a caixa/embalagem.");
+            throw new IllegalArgumentException("Informe um valor maior que zero para a caixa.");
         }
         String nomeAlimento = nome(c, "SELECT nomeproduto FROM alimento WHERE idproduto = ?", idAlimento);
         if (nomeAlimento == null) throw new IllegalArgumentException("Alimento não encontrado.");
@@ -306,7 +307,7 @@ public class DespesasCustosDAO {
         try (PreparedStatement stmt = c.prepareStatement(sql)) {
             stmt.setString(1, desc);
             stmt.setBigDecimal(2, valor.setScale(2, java.math.RoundingMode.HALF_UP));
-            stmt.setString(3, DespesasCustos.CATEGORIA_CAIXA_COLHEITA.equals(cat) ? "Caixa colheita" : "Embalagem");
+            stmt.setString(3, "Caixa colheita");
             stmt.setString(4, cat);
             stmt.setInt(5, idAlimento);
             stmt.setInt(6, idArea);
@@ -317,28 +318,6 @@ public class DespesasCustosDAO {
                 return rs.getInt(1);
             }
         }
-    }
-
-    /** Embalagens (categoria EMBALAGEM) cadastradas para o alimento/área, por código. */
-    public List<DespesasCustos> listarEmbalagens(int idAlimento, int idArea) throws SQLException {
-        try (Connection c = new PostgresConnection().getConnection()) {
-            return listarEmbalagens(c, idAlimento, idArea);
-        }
-    }
-
-    public List<DespesasCustos> listarEmbalagens(Connection c, int idAlimento, int idArea) throws SQLException {
-        String sql = "SELECT " + COLUNAS + FROM
-                   + " WHERE d.categoria = 'EMBALAGEM' AND d.id_alimento = ? AND d.id_area_producao = ?"
-                   + " ORDER BY d.tipo_caixa";
-        List<DespesasCustos> lista = new ArrayList<>();
-        try (PreparedStatement stmt = c.prepareStatement(sql)) {
-            stmt.setInt(1, idAlimento);
-            stmt.setInt(2, idArea);
-            try (ResultSet rs = stmt.executeQuery()) {
-                while (rs.next()) lista.add(mapear(rs));
-            }
-        }
-        return lista;
     }
 
     /**
@@ -360,24 +339,22 @@ public class DespesasCustosDAO {
 
     private static String validarCategoriaCaixa(String categoria) {
         String cat = categoria == null ? "" : categoria.trim().toUpperCase(Locale.ROOT);
-        if (!DespesasCustos.CATEGORIA_CAIXA_COLHEITA.equals(cat) && !DespesasCustos.CATEGORIA_EMBALAGEM.equals(cat)) {
-            throw new IllegalArgumentException("Categoria deve ser CAIXA_COLHEITA ou EMBALAGEM.");
+        if (!DespesasCustos.CATEGORIA_CAIXA_COLHEITA.equals(cat)) {
+            throw new IllegalArgumentException("Categoria deve ser CAIXA_COLHEITA.");
         }
         return cat;
     }
 
-    /** CAIXA_COLHEITA sem código assume CONTENTOR; EMBALAGEM exige o código. */
+    /** CAIXA_COLHEITA sem código assume CONTENTOR. */
     private static String tipoCaixaPadrao(String categoria, String tipoCaixa) {
         String t = normalizarTipoCaixa(tipoCaixa);
-        if (t == null && DespesasCustos.CATEGORIA_CAIXA_COLHEITA.equals(categoria)) return Model.Model.TipoCaixa.CONTENTOR.name();
-        if (t == null) throw new IllegalArgumentException("Informe o tipo de embalagem.");
-        return t;
+        return t == null ? Model.Model.TipoCaixa.CONTENTOR.name() : t;
     }
 
     /** Rótulo do enum TipoCaixa quando o código é conhecido; senão o próprio código legível. */
     private static String rotuloTipoCaixa(String tipo) {
         if (Model.Model.TipoCaixa.isValido(tipo)) return Model.Model.TipoCaixa.valueOf(tipo).getRotulo();
-        return "Embalagem " + tipo.replace('_', ' ');
+        return "Caixa " + tipo.replace('_', ' ');
     }
 
     private static String nome(Connection c, String sql, int id) throws SQLException {
