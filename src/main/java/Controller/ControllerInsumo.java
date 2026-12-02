@@ -88,7 +88,8 @@ public class ControllerInsumo extends HttpServlet {
             out.print(gson.toJson(insumoDAO.listar(categoria, situacao)));
 
         } catch (Exception e) {
-            e.printStackTrace();
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerInsumo.class, "Falha tratada em ControllerInsumo.", e);
             writeJson(resp, 500, false, "Erro ao carregar insumos.");
         }
     }
@@ -108,8 +109,9 @@ public class ControllerInsumo extends HttpServlet {
                 default -> writeJson(resp, 400, false, "Ação inválida.");
             }
         } catch (Exception e) {
-            e.printStackTrace();
-            writeJson(resp, 500, false, "Erro interno: " + e.getMessage());
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerInsumo.class, "Falha tratada em ControllerInsumo.", e);
+            writeJson(resp, 500, false, "Erro interno: " + cod);
         }
     }
 
@@ -125,6 +127,18 @@ public class ControllerInsumo extends HttpServlet {
         if (!UnidadeMedida.pertence(unidade, grandeza)) {
             writeJson(resp, 400, false, "Unidade não corresponde à grandeza informada."); return;
         }
+        // V34: insumo EMBALAGEM nasce só pela página Embalagens (EmbalagemDAO liga o insumo à embalagem).
+        // Aqui só se edita um que já existe, sem trocar a categoria.
+        if (CategoriaInsumo.EMBALAGEM.name().equalsIgnoreCase(categoria) && !update) {
+            writeJson(resp, 400, false, "Embalagens são cadastradas na página Configuração → Embalagens."); return;
+        }
+        if (update) {
+            Insumo antes = insumoDAO.buscarPorId(getInt(jo, "idInsumo"));
+            if (antes != null && (CategoriaInsumo.EMBALAGEM.name().equals(antes.getCategoria())
+                    != CategoriaInsumo.EMBALAGEM.name().equalsIgnoreCase(categoria))) {
+                writeJson(resp, 400, false, "A categoria Embalagem não pode ser trocada: a embalagem é gerida na página Embalagens."); return;
+            }
+        }
 
         Insumo i = new Insumo();
         i.setNome(nome.trim());
@@ -134,6 +148,9 @@ public class ControllerInsumo extends HttpServlet {
         i.setEstoqueMinimo(getBD(jo, "estoqueMinimo"));
         i.setIdFornecedor(getIntObj(jo, "idFornecedor"));
         i.setSituacao(!jo.has("situacao") || jo.get("situacao").getAsBoolean());
+        // Opcional: 0/ausente vira NULL (o CHECK do banco só aceita peso_embalagem > 0 ou NULL).
+        BigDecimal pesoEmbalagem = getBD(jo, "pesoEmbalagem");
+        i.setPesoEmbalagem(pesoEmbalagem != null && pesoEmbalagem.signum() > 0 ? pesoEmbalagem : null);
 
         if (update) {
             i.setIdInsumo(getInt(jo, "idInsumo"));

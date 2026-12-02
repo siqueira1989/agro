@@ -64,6 +64,22 @@ public class ControllerParceiro extends HttpServlet {
        return Model.Model.TipoParceiro.normalizar(tipo);
    }
 
+   /* Endereço (opcional): logradouro, bairro, cidade, uf. UF sempre 2 letras maiúsculas. */
+   private static String texto(JsonObject o, String chave, int max) {
+       if (!o.has(chave) || o.get(chave).isJsonNull()) return null;
+       String v = o.get(chave).getAsString().trim();
+       if (v.isEmpty()) return null;
+       return v.length() > max ? v.substring(0, max) : v;
+   }
+
+   private void lerEndereco(JsonObject o, Parceiro p) {
+       p.setLogradouro(texto(o, "logradouro", 120));
+       p.setBairro(texto(o, "bairro", 60));
+       p.setCidade(texto(o, "cidade", 60));
+       String uf = texto(o, "uf", 2);
+       p.setUf(uf == null ? null : uf.toUpperCase());
+   }
+
    @Override
 protected void doGet(HttpServletRequest request, HttpServletResponse response)
         throws ServletException, IOException {
@@ -115,7 +131,8 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
         out.print(gson.toJson(lista));
 
     } catch (Exception e) {
-        e.printStackTrace();
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerParceiro.class, "Falha tratada em ControllerParceiro.", e);
         writeJson(response,
                 HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
                 false,
@@ -189,13 +206,15 @@ System.out.println("acao:"+ acao);
             jsonObject.has("site") && !jsonObject.get("site").isJsonNull() ? jsonObject.get("site").getAsString() : null
         );
         parceiro.setTipoParceiro(lerTipo(jsonObject));
+        lerEndereco(jsonObject, parceiro);
 
         parceiroDao.addParceiro(parceiro);
 
         writeJson(response, HttpServletResponse.SC_OK, true, "Parceiro cadastrado com sucesso!", null);
     } catch (Exception e) {
-        e.printStackTrace();
-        System.out.println(" Erro gerencial do sistema" + e.getMessage());
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerParceiro.class, "Falha tratada em ControllerParceiro.", e);
+        System.out.println(" Erro gerencial do sistema" + cod);
         writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false, "Erro no cadastro",null);
     }
 }
@@ -223,13 +242,15 @@ System.out.println("acao:"+ acao);
             jsonObject.has("site") && !jsonObject.get("site").isJsonNull() ? jsonObject.get("site").getAsString() : null
         );
         parceiro.setTipoParceiro(lerTipo(jsonObject));
+        lerEndereco(jsonObject, parceiro);
 
         parceiroDao.updateParceiro(parceiro);
 
         writeJson(response, HttpServletResponse.SC_OK, true, "Parceiro atualizado com sucesso!", null);
     } catch (Exception e) {
-        e.printStackTrace();
-        System.out.println(" Erro gerencial do sistema" + e.getMessage());
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerParceiro.class, "Falha tratada em ControllerParceiro.", e);
+        System.out.println(" Erro gerencial do sistema" + cod);
         writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false, "Erro no cadastro",null);
     }
 }
@@ -247,8 +268,9 @@ System.out.println("acao:"+ acao);
 
         writeJson(response, HttpServletResponse.SC_OK, true, "Parceiro Desativado com sucesso!", null);
     } catch (Exception e) {
-        e.printStackTrace();
-        System.out.println(" Erro gerencial do sistema" + e.getMessage());
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerParceiro.class, "Falha tratada em ControllerParceiro.", e);
+        System.out.println(" Erro gerencial do sistema" + cod);
         writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false, "Erro no cadastro",null);
     }
 }
@@ -274,8 +296,9 @@ System.out.println("acao:"+ acao);
         out.print(resultado.toString());
 
     } catch (Exception e) {
-        e.printStackTrace();
-        System.err.println("Erro ao obter dados de parceiros: " + e.getMessage());
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerParceiro.class, "Falha tratada em ControllerParceiro.", e);
+        System.err.println("Erro ao obter dados de parceiros: " + cod);
 
         // Erro formatado
         JsonObject erro = new JsonObject();

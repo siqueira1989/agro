@@ -1,11 +1,76 @@
 /******************************************************************************************************/
+/* CONFIGURACAO GLOBAL — introduzida pela auditoria de 29/08/2026 (P2-23 e P2-25)                      */
+/******************************************************************************************************/
+
+/**
+ * Caminho do contexto da aplicacao, descoberto em tempo de execucao.
+ *
+ * ANTES: 35 chamadas AJAX usavam a URL absoluta '/ControllerX'. Publicar o
+ * sistema como ROOT ou com qualquer outro nome de contexto quebrava todas de
+ * uma vez. Agora o caminho vem do proprio endereco da pagina.
+ *
+ * A pagina sempre esta em <contexto>/view/admin/... ou <contexto>/login.jsp,
+ * entao o primeiro segmento do caminho e o contexto (ou vazio, se ROOT).
+ */
+const AGRO_CTX = (function () {
+    // Preferencia: o valor injetado pelo servidor em pagina/importacao.html
+    // (<%=request.getContextPath()%>), que e sempre exato.
+    if (typeof window.CTX === 'string') return window.CTX;
+
+    // Fallback para paginas que nao incluem importacao.html (login.jsp):
+    // deduz o contexto do proprio endereco.
+    var partes = window.location.pathname.split('/').filter(Boolean);
+    var pastasDaApp = ['view', 'pagina', 'js', 'css'];
+    if (partes.length === 0 || pastasDaApp.indexOf(partes[0].toLowerCase()) >= 0) return '';
+    if (partes[0].toLowerCase().endsWith('.jsp')) return '';
+    return '/' + partes[0];
+})();
+
+/**
+ * Sessao expirada — tratamento unico para todas as chamadas AJAX (P0-1).
+ *
+ * Com o AuthFilter passando a cobrir /*, uma chamada sem sessao agora recebe
+ * 401 com JSON em vez do HTML da tela de login. Sem este interceptador, o
+ * jQuery tentaria interpretar HTML como dados e o usuario veria um erro de
+ * parse incompreensivel. Aqui a resposta correta e clara: voltar ao login,
+ * preservando a pagina em que a pessoa estava.
+ */
+$(document).ajaxError(function (evento, xhr) {
+    if (xhr && xhr.status === 401) {
+        var destino = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.href = AGRO_CTX + '/login.jsp?redirect=' + destino;
+    }
+});
+
+// Varias telas ainda usam a global CTX para montar links de paginas JSP. Ela e
+// definida em pagina/importacao.html, que o login.jsp nao inclui — referenciar
+// CTX ali daria ReferenceError. Este alias garante que as duas existam sempre e
+// valham o mesmo.
+window.CTX = (typeof window.CTX === 'string') ? window.CTX : AGRO_CTX;
+
+/** Monta a URL de um endpoint do backend a partir do contexto atual. */
+function agroUrl(caminho) {
+    return AGRO_CTX + (caminho.charAt(0) === '/' ? caminho : '/' + caminho);
+}
+
+/**
+ * Traducao do DataTables — uma unica origem (P2-25).
+ *
+ * ANTES conviviam tres URLs: 1.11.5/pt-BR.json, 2.1.6/pt-BR.json e
+ * 1.11.5/pt_BR.json. Esta ultima, com underscore, NAO existe no CDN: as quatro
+ * tabelas que a usavam (Areas, Maquinas, Safras e Diario) recebiam 404 e caiam
+ * silenciosamente para os rotulos em ingles.
+ */
+const DT_IDIOMA_URL = 'https://cdn.datatables.net/plug-ins/2.1.6/i18n/pt-BR.json';
+
+/******************************************************************************************************/
 /* MÓDULO GERAL — funções utilitárias compartilhadas por todas as páginas                            */
 /******************************************************************************************************/
 
 /**
  * Valida formato de e-mail.
  * Usado em: todas as páginas que possuem input[type="email"] (ColaboCadastro.jsp,
- *           CadastroParceiro.jsp, Colaboradores.jsp, AtualizarParceiro.jsp, etc.)
+ *           CadastroParceiro.jsp, Colaboradores.jsp, etc.)
  */
 function isEmailValido(email) {
     if (!email) return false;
@@ -164,8 +229,76 @@ function formatarValorParaBR(valor) {
 }
 
 /**
+ * Máscara decimal para campos de QUANTIDADE (dose, peso, nº de sacos) — diferente da máscara
+ * monetária reversa (`#.##0,00`) usada em salário/valor: aqui o usuário digita a vírgula explicitamente,
+ * como escreveria no papel ("1,5"), em vez de "preencher da direita pra esquerda" como dinheiro.
+ *
+ * MOTIVO (bug real, reproduzido 2026-10-05): os campos de dose/quantidade do Insumo no Diário de
+ * Campo eram <input type="number"> puro. A RENDERIZAÇÃO desse tipo de campo (vírgula ou ponto como
+ * separador decimal) depende da configuração de localidade do navegador/SO do usuário — fora do
+ * nosso controle e inconsistente entre máquinas. O resultado calculado 1,5 × 100 = 150 aparecia como
+ * "150,000" numa máquina (vírgula — OK) e pode aparecer "150.000" (ponto) em outra; um usuário
+ * brasileiro lendo "150.000" em notação BR entende "cento e cinquenta mil", não "150". Trocar para
+ * <input type="text"> com esta máscara elimina a dependência da localidade do navegador: a exibição
+ * é sempre em vírgula, controlada por nós, em qualquer máquina.
+ */
+/**
+ * @param casas Não limita mais a digitação (ver bug abaixo) — mantido só por compatibilidade
+ *              com quem já chama esta função; pode ser omitido.
+ *
+ * BUG REAL CONFIRMADO (2026-10-12): esta função costumava truncar o valor em `casas` dígitos
+ * decimais DURANTE a digitação. Ao EDITAR um diário já salvo, o campo vinha pré-preenchido já
+ * com o máximo de casas (ex.: "0,0300", 4 casas) — qualquer tecla nova que o usuário digitasse
+ * no fim/meio do valor resultava num valor truncado de volta ao que já estava lá, então a tela
+ * "não mudava nada" e parecia travada. O banco já arredonda pra escala da coluna
+ * (NUMERIC(14,4)/NUMERIC(14,3)) ao gravar — não há necessidade nem motivo de truncar no cliente.
+ */
+function aplicarMascaraDecimal($el, casas) {
+    $el.attr('type', 'text').attr('inputmode', 'decimal').attr('autocomplete', 'off');
+    $el.off('input.decbr').on('input.decbr', function () {
+        var el = this;
+        var posAntes = el.selectionStart;
+        var bruto = el.value;
+        // Aceita "." como decimal também (teclado numérico de muitos notebooks/SOs manda ponto
+        // mesmo em layout BR) — convertido pra vírgula antes de filtrar.
+        var limpar = function (s) { return s.replace(/\./g, ',').replace(/[^\d,]/g, ''); };
+        var limpo = limpar(bruto);
+        var partes = limpo.split(',');
+        if (partes.length > 2) limpo = partes[0] + ',' + partes.slice(1).join('');  // só 1 vírgula
+        if (limpo === bruto) return;   // nada precisou mudar: não mexe no valor nem no cursor
+        // Preserva a posição relativa do cursor (sem isso, toda tecla jogava o cursor pro fim do
+        // campo, impedindo editar/corrigir no meio do valor já digitado).
+        var novaPos = Math.min(limpar(bruto.slice(0, posAntes)).length, limpo.length);
+        el.value = limpo;
+        el.setSelectionRange(novaPos, novaPos);
+    });
+}
+
+/** Lê um campo com máscara decimal BR ("1.234,5") como Number — nunca use parseFloat/Number direto nesses campos. */
+function lerDecimalBR(v) {
+    if (v == null || v === '') return 0;
+    var n = parseFloat(String(v).replace(/\./g, '').replace(',', '.'));
+    return isNaN(n) ? 0 : n;
+}
+
+/** Formata um Number para texto BR com casas fixas, pronto para preencher um campo com máscara decimal. */
+function exibirDecimalBR(n, casas) {
+    casas = casas || 3;
+    return Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+}
+
+/**
+ * Como exibirDecimalBR, mas sem forçar zeros à direita — "0,03" em vez de "0,0300". Usada pra
+ * PRÉ-PREENCHER campos editáveis ao abrir um diário pra edição: mostrar logo o valor "cheio" de
+ * zeros deixava o campo visualmente no limite de casas decimais, mesmo sem precisar.
+ */
+function exibirDecimalNatural(n, casasMax) {
+    return Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: casasMax || 4 });
+}
+
+/**
  * Consulta o ViaCEP e preenche os campos #logradouro, #bairro, #cidade, #uf.
- * Usado em: ColaboCadastro.jsp, CadastroParceiro.jsp, AtualizarParceiro.jsp
+ * Usado em: ColaboCadastro.jsp, CadastroParceiro.jsp
  */
 function preencherEnderecoViaCep(cep) {
     if (!cep) return;
@@ -236,7 +369,7 @@ function CarregarClassificacao() {
         "serverSide": false,
 
         "ajax": {
-            "url": "/agro/ClassificacaoServlet",
+            "url": AGRO_CTX + "/ClassificacaoServlet",
             "method": "GET",
             "dataSrc": ""
         },
@@ -256,7 +389,7 @@ function CarregarClassificacao() {
             }
         ],
         "language": {
-            "url": 'https://cdn.datatables.net/plug-ins/2.1.6/i18n/pt-BR.json'
+            "url": DT_IDIOMA_URL
         }
     });
 }
@@ -280,7 +413,7 @@ function salvarClassificacao() {
     const classificacao = $('#classificacao').val();
 
     $.ajax({
-        url: '/agro/ClassificacaoServlet',
+        url: AGRO_CTX + '/ClassificacaoServlet',
         method: 'POST',
         data: {
             classificacao: classificacao,
@@ -313,7 +446,7 @@ function atualizarClassificacao() {
         return;
     }
     $.ajax({
-        url: '/agro/ClassificacaoServlet',
+        url: AGRO_CTX + '/ClassificacaoServlet',
         method: 'POST',
         data: {
             id: id,
@@ -343,7 +476,7 @@ function atualizarClassificacao() {
 function excluirClassificacao() {
     const id = $('#exclusaoId').val();
     $.ajax({
-        url: '/agro/ClassificacaoServlet',
+        url: AGRO_CTX + '/ClassificacaoServlet',
         method: 'POST',
         data: {id: id,
             acao: 'delete'
@@ -372,7 +505,7 @@ function excluirClassificacao() {
 /******************************************************************************************************/
 
 /** Abre o modal de edição preenchendo os campos com os dados da despesa selecionada. Usado em: despesascustos.jsp */
-function abrirModalAtualizacaoDespesasCustos(id, despesa, unidade, valor, tipo) {
+function abrirModalAtualizacaoDespesasCustos(id, despesa, unidade, valor, tipo, classificacao) {
     // Atribui os valores aos campos do formulário de atualização
     $('#atualizacaoId').val(id);
     $('#atualizacaoDespesa').val(despesa);
@@ -384,6 +517,7 @@ function abrirModalAtualizacaoDespesasCustos(id, despesa, unidade, valor, tipo) 
     $('#atualizacaoValor').val(valorFormatado);
 
     $('#atualizacaoTipo').val(tipo);
+    $('#atualizacaoClassificacao').val(classificacao);
     $('#modalAtualizacao').modal('show');
 }
 
@@ -395,6 +529,115 @@ function abrirModalExclusaoDespesasCustos(id, despesa) {
     $('#exclusaoDespesa').text(despesa);
     // Exibe a modal de exclusão
     $('#modalExclusao').modal('show');
+}
+
+/** Linhas da última carga da tabela, por iddespesascusto (os botões passam só o id). */
+let _dcCache = {};
+
+/** Escapa texto vindo do banco antes de montar HTML. Usado em: despesascustos.jsp */
+function dcEsc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/** Rótulo da categoria (V28). Usado em: despesascustos.jsp */
+function dcRotuloCategoria(cat) {
+    return cat === 'CAIXA_COLHEITA' ? 'Caixa de colheita' : 'Geral';   // EMBALAGEM removida na V39
+}
+
+/** Editar a partir do cache da tabela. Usado em: despesascustos.jsp */
+function abrirModalAtualizacaoDespesasCustosPorId(id) {
+    const r = _dcCache[id];
+    if (!r) return;
+    abrirModalAtualizacaoDespesasCustos(r.iddespesascusto, r.despesascusto, r.unidadedespesascustos,
+        r.valordespesascustos, r.tipodespesascustos, r.classificacao);
+    // V32: forma de cálculo e Romaneio
+    $('#dcAtuFormaCalculo').val(r.formaCalculo || 'FIXO');
+    $('#dcAtuAplicaRomaneio').prop('checked', !!r.aplicaRomaneio);
+    dcAtualizarPrefixoValor('#dcAtuFormaCalculo', '#dcAtuValorPrefixo');
+}
+
+/** Rótulo curto da forma de cálculo (V32). Usado em: despesascustos.jsp */
+function dcRotuloFormaCalculo(f) {
+    return f === 'PERCENTUAL_VENDA' ? '% da venda bruta' : (f === 'POR_CAIXA' ? 'Por caixa' : 'Fixo');
+}
+
+/** Troca o prefixo do valor (R$ / % / R$/cx) conforme a forma de cálculo. Usado em: despesascustos.jsp */
+function dcAtualizarPrefixoValor(selForma, selPrefixo) {
+    const f = $(selForma).val();
+    $(selPrefixo).text(f === 'PERCENTUAL_VENDA' ? '%' : (f === 'POR_CAIXA' ? 'R$/cx' : 'R$'));
+}
+
+/** Excluir a partir do cache da tabela. Usado em: despesascustos.jsp */
+function abrirModalExclusaoDespesasCustosPorId(id) {
+    const r = _dcCache[id];
+    if (!r) return;
+    abrirModalExclusaoDespesasCustos(r.iddespesascusto, r.despesascusto);
+}
+
+/**
+ * Preenche os selects de Alimento, Área e Tipo de caixa do modal de cadastro (uma vez por página).
+ * Tipos: sugestões do enum TipoCaixa (GET ?tiposCaixa=1) + "Outro (digitar)".
+ * Usado em: despesascustos.jsp
+ */
+function carregarSelectsCaixaDespesasCustos() {
+    if ($('#dcAlimento').data('carregado')) return;
+    $('#dcAlimento').data('carregado', true);
+
+    $.getJSON(AGRO_CTX + '/ControllerAlimento', function (lista) {
+        const $s = $('#dcAlimento');
+        (Array.isArray(lista) ? lista : []).forEach(function (a) {
+            $s.append($('<option>').val(a.idproduto).text(a.nomeproduto));
+        });
+    });
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao', function (lista) {
+        const $s = $('#dcArea');
+        (Array.isArray(lista) ? lista : []).forEach(function (a) {
+            $s.append($('<option>').val(a.idAreaProducao)
+                .text(a.PropriedadeAreaProducao + (a.SiglasAreaProducao ? ' (' + a.SiglasAreaProducao + ')' : '')));
+        });
+    });
+    $.getJSON(AGRO_CTX + '/DespesasCustosServlet', {tiposCaixa: 1}, function (resp) {
+        const $s = $('#dcTipoCaixa');
+        ((resp && resp.tipos) || []).forEach(function (t) {
+            $s.append($('<option>').val(t.codigo).text(t.rotulo + ' (' + t.codigo + ')').attr('data-cargo', t.cargo));
+        });
+        $s.append($('<option>').val('__OUTRO__').text('Outro (digitar)...'));
+        alternarCamposCaixaDespesasCustos();
+    });
+}
+
+/**
+ * Mostra/oculta Alimento/Área/Tipo conforme a Categoria. Caixa de colheita fixa CONTENTOR e
+ * sugere unidade "un" e classificação Variável.
+ * Usado em: despesascustos.jsp
+ */
+function alternarCamposCaixaDespesasCustos() {
+    const cat = $('#dcCategoria').val() || 'GERAL';
+    const caixa = cat !== 'GERAL';
+    $('#dcCamposCaixa').toggleClass('d-none', !caixa);
+    if (!caixa) return;
+
+    const $tipo = $('#dcTipoCaixa');
+    $tipo.val('CONTENTOR').prop('disabled', true);
+    $('#dcTipoCaixaOutro').toggleClass('d-none', $tipo.val() !== '__OUTRO__');
+
+    if (!$('#unidade').val()) $('#unidade').val('un');
+    if (!$('#tipo').val()) $('#tipo').val('Caixa colheita');
+    $('#classificacao').val('VARIAVEL');
+}
+
+/** Atualiza os cards de KPI (total/fixas/variáveis). Usado em: despesascustos.jsp */
+function atualizarKpisDespesasCustos(lista) {
+    if (!$('#kpiDcTotal').length) return;
+    let total = lista.length;
+    let fixo = 0, variavel = 0;
+    lista.forEach(function (item) {
+        if (item.classificacao === 'VARIAVEL') variavel++; else fixo++;
+    });
+    $('#kpiDcTotal').text(total);
+    $('#kpiDcFixo').text(fixo);
+    $('#kpiDcVariavel').text(variavel);
 }
 
 /** Inicializa/recarrega o DataTable de despesas e custos via DespesasCustosServlet. Usado em: despesascustos.jsp */
@@ -409,9 +652,15 @@ function CarregarDadosDespesasCustos() {
         "processing": false,
         "serverSide": false,
         "ajax": {
-            "url": "/agro/DespesasCustosServlet", // URL da servlet para buscar os dados
+            "url": AGRO_CTX + "/DespesasCustosServlet", // URL da servlet para buscar os dados
             "method": "GET",
-            "dataSrc": "" // Define que os dados virão no formato de array
+            "dataSrc": function (json) {
+                if (!Array.isArray(json)) return [];
+                _dcCache = {};
+                json.forEach(function (d) { _dcCache[d.iddespesascusto] = d; });
+                atualizarKpisDespesasCustos(json);
+                return json;
+            }
         },
         "columns": [
             {"data": "iddespesascusto"},
@@ -421,25 +670,60 @@ function CarregarDadosDespesasCustos() {
                 "data": "valordespesascustos",
                 "render": function (data, type, row) {
                     const valor = parseFloat(data);
-                    return isNaN(valor) ? '-' : 'R$ ' + valor.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    if (isNaN(valor)) return '-';
+                    if (type !== 'display') return valor;
+                    const num = valor.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    // V32: em PERCENTUAL_VENDA o valor é o percentual
+                    if (row.formaCalculo === 'PERCENTUAL_VENDA') return num + ' %';
+                    return 'R$ ' + num + (row.formaCalculo === 'POR_CAIXA' ? ' /cx' : '');
                 }
             },
             {"data": "tipodespesascustos"},
             {
-                "data": null,
+                "data": "classificacao",
                 "render": function (data, type, row) {
-                    return '<button class="btn-acao btn-acao-editar" title="Editar" onclick="abrirModalAtualizacaoDespesasCustos('
-                            + row.iddespesascusto + ', \''
-                            + row.despesascusto + '\', \''
-                            + row.unidadedespesascustos + '\', \''
-                            + row.valordespesascustos + '\', \''
-                            + row.tipodespesascustos + '\')"><i class="fas fa-pen-to-square"></i></button> '
-                            + '<button class="btn-acao btn-acao-excluir" title="Excluir" onclick="abrirModalExclusaoDespesasCustos(' + row.iddespesascusto + ', \'' + row.despesascusto + '\')"><i class="fas fa-trash-can"></i></button>';
+                    const variavel = data === 'VARIAVEL';
+                    const rotulo = variavel ? 'Variável' : 'Fixo';
+                    const cor = variavel ? 'bg-warning text-dark' : 'bg-secondary';
+                    return '<span class="badge ' + cor + '">' + rotulo + '</span>';
+                }
+            },
+            {
+                "data": "formaCalculo",
+                "render": function (data, type, row) {
+                    const rotulo = dcRotuloFormaCalculo(data);
+                    if (type !== 'display') return rotulo + (row.aplicaRomaneio ? ' Romaneio' : '');
+                    return dcEsc(rotulo)
+                         + (row.aplicaRomaneio ? ' <span class="badge bg-primary" title="Usada no Romaneio">Romaneio</span>' : '');
+                }
+            },
+            {
+                "data": "categoria",
+                "render": function (data, type, row) {
+                    const cat = data || 'GERAL';
+                    if (type !== 'display') {
+                        return cat + ' ' + (row.nomeAlimento || '') + ' ' + (row.nomeArea || '') + ' ' + (row.tipoCaixa || '');
+                    }
+                    if (cat === 'GERAL') return '<span class="badge bg-light text-dark border">Geral</span>';
+                    const cor = cat === 'CAIXA_COLHEITA' ? 'bg-success' : 'bg-info text-dark';
+                    return '<span class="badge ' + cor + '">' + dcEsc(dcRotuloCategoria(cat)) + '</span>'
+                         + '<div class="small text-muted mt-1">' + dcEsc(row.nomeAlimento || '?') + ' — '
+                         + dcEsc(row.nomeArea || '?') + ' — ' + dcEsc(row.tipoCaixa || '?') + '</div>';
+                }
+            },
+            {
+                "data": null,
+                "orderable": false,
+                "render": function (data, type, row) {
+                    // Só o id vai para o onclick; os textos saem do cache (evita quebra/injeção com aspas vindas do banco).
+                    const id = parseInt(row.iddespesascusto, 10);
+                    return '<button class="btn-acao btn-acao-editar" title="Editar" onclick="abrirModalAtualizacaoDespesasCustosPorId(' + id + ')"><i class="fas fa-pen-to-square"></i></button> '
+                         + '<button class="btn-acao btn-acao-excluir" title="Excluir" onclick="abrirModalExclusaoDespesasCustosPorId(' + id + ')"><i class="fas fa-trash-can"></i></button>';
                 }
             }
         ],
         "language": {
-            "url": 'https://cdn.datatables.net/plug-ins/2.1.6/i18n/pt-BR.json' // Tradução para o Português
+            "url": DT_IDIOMA_URL // Tradução para o Português
         }
     });
 }
@@ -448,7 +732,7 @@ function CarregarDadosDespesasCustos() {
 function excluirDespesasCustos() {
     var id = $('#exclusaoId').val();
     $.ajax({
-        url: '/agro/DespesasCustosServlet',
+        url: AGRO_CTX + '/DespesasCustosServlet',
         method: 'POST',
         data: {
             acao: 'delete',
@@ -471,18 +755,19 @@ function excluirDespesasCustos() {
 }
 
 /** Envia POST para atualizar os dados de uma despesa/custo. Usado em: despesascustos.jsp */
-function atualizarDespesasCustos(id, despesa, unidade, valor, tipo) {
+function atualizarDespesasCustos(id, despesa, unidade, valor, tipo, classificacao, romaneio) {
     $.ajax({
-        url: '/agro/DespesasCustosServlet',
+        url: AGRO_CTX + '/DespesasCustosServlet',
         method: 'POST',
-        data: {
+        data: $.extend({
             acao: 'update',
             iddespesascustos: id,
             despesascustos: despesa,
             unidadedespesacustos: unidade,
             valordespesacustos: valor,
-            tipodespesacustos: tipo
-        },
+            tipodespesacustos: tipo,
+            classificacao: classificacao
+        }, romaneio || {}),  // romaneio: {formaCalculo, aplicaRomaneio} (V32)
         success: function (resp) {
             mostrarAlerta(resp.msg || 'Despesa atualizada com sucesso!', 'success', '#alerta');
             $('#modalAtualizacao').modal('hide');
@@ -501,17 +786,18 @@ function atualizarDespesasCustos(id, despesa, unidade, valor, tipo) {
 }
 
 /** Envia POST para criar nova despesa/custo via DespesasCustosServlet. Usado em: despesascustos.jsp */
-function salvarDespesasCustos(despesa, unidade, valor, tipo) {
+function salvarDespesasCustos(despesa, unidade, valor, tipo, classificacao, caixa) {
     $.ajax({
-        url: '/agro/DespesasCustosServlet',
+        url: AGRO_CTX + '/DespesasCustosServlet',
         method: 'POST',
-        data: {
+        data: $.extend({
             acao: 'create',
             despesascusto: despesa,
             unidadedespesacusto: unidade,
             valordespesacusto: valor,
-            tipodespesacusto: tipo
-        },
+            tipodespesacusto: tipo,
+            classificacao: classificacao
+        }, caixa || {}),  // caixa: {categoria, idAlimento, idArea, tipoCaixa} (V28)
         success: function (resp) {
             // resp: { ok:true, msg:"..." }
             mostrarAlerta(resp.msg || 'Despesa cadastrada com sucesso!', 'success', '#alerta');
@@ -586,7 +872,7 @@ function salvarAlimento() {
     };
 
     $.ajax({
-        url: '/agro/ControllerAlimento',
+        url: AGRO_CTX + '/ControllerAlimento',
         method: 'POST',
         contentType: 'application/json',
         data: JSON.stringify(data),
@@ -636,7 +922,7 @@ function atualizarAlimento() {
 
     };
     $.ajax({
-        url: '/agro/ControllerAlimento',
+        url: AGRO_CTX + '/ControllerAlimento',
         method: 'POST',
         contentType: 'application/json',
         data: JSON.stringify(data),
@@ -645,7 +931,7 @@ function atualizarAlimento() {
             mostrarAlerta(resp.msg || 'Atualizada atualizada com sucesso!', 'success', '#alerta');
             sessionStorage.setItem("mensagemAlerta", resp.msg || 'Alimento atualizado com sucesso!');
             sessionStorage.setItem("tipoAlerta", "success");
-            window.location.href = "http://localhost:8080/agro/view/admin/alimento.jsp";
+            window.location.href = AGRO_CTX + "/view/admin/alimento.jsp";  // P2-23: era URL absoluta com localhost
             //$('#tabelaalimentos').DataTable().ajax.reload();
         },
         error: function (xhr) {
@@ -662,7 +948,7 @@ function atualizarAlimento() {
 /** Popula o select #SelectClassificacao com todas as classificações disponíveis. Usado em: alimento.jsp (modal de cadastro) */
 function CarregarClassificacaoModal() {
     $.ajax({
-        url: '/agro/ClassificacaoServlet',
+        url: AGRO_CTX + '/ClassificacaoServlet',
         method: 'GET',
         dataType: 'json',
         success: function (classificacoes) {
@@ -683,7 +969,7 @@ function CarregarClassificacaoModal() {
 function CarregarClassificacaoModalAtualizar(idproduto) {
     // Faz a requisição AJAX separada antes e injeta os dados manualmente
     $.ajax({
-        url: '/agro/ControllerAlimento',
+        url: AGRO_CTX + '/ControllerAlimento',
         method: 'POST',
         contentType: 'application/json; charset=utf-8',
         dataType: 'json',
@@ -714,7 +1000,7 @@ function CarregarClassificacaoModalAtualizar(idproduto) {
  */
 function editarAlimento(id) {
     $.ajax({
-        url: '/agro/ControllerAlimento',
+        url: AGRO_CTX + '/ControllerAlimento',
         method: 'GET',
         data: {id: id},
         dataType: 'json',
@@ -748,7 +1034,7 @@ function CarregarAlimento() {
         "serverSide": false,
 
         "ajax": {
-            "url": "/agro/ControllerAlimento",
+            "url": AGRO_CTX + "/ControllerAlimento",
             "method": "GET",
             "dataSrc": ""
         },
@@ -777,7 +1063,7 @@ function CarregarAlimento() {
             }
         ],
         "language": {
-            "url": 'https://cdn.datatables.net/plug-ins/2.1.6/i18n/pt-BR.json'
+            "url": DT_IDIOMA_URL
         }
     });
 }
@@ -793,7 +1079,7 @@ function CarregarClassificacaoAtualizarAlimento(idproduto) {
 
     // Faz a requisição AJAX separada antes e injeta os dados manualmente
     $.ajax({
-        url: '/agro/ControllerAlimento',
+        url: AGRO_CTX + '/ControllerAlimento',
         method: 'POST',
         contentType: 'application/json; charset=utf-8',
         dataType: 'json',
@@ -817,7 +1103,7 @@ function CarregarClassificacaoAtualizarAlimento(idproduto) {
                     {data: "idproduto", visible: false}
                 ],
                 language: {
-                    url: 'https://cdn.datatables.net/plug-ins/2.1.6/i18n/pt-BR.json'
+                    url: DT_IDIOMA_URL
                 }
             });
         },
@@ -853,7 +1139,7 @@ function salvarClassificacaoModalAtualizacaoAlimento() {
     console.log("📦 Enviando dados do modal:", data);
 
     $.ajax({
-        url: '/agro/ControllerAlimento',
+        url: AGRO_CTX + '/ControllerAlimento',
         method: 'POST',
         contentType: 'application/json; charset=utf-8',
         dataType: 'json',
@@ -892,7 +1178,7 @@ function badgeTipoParceiro(tipo) {
 /** Inicializa/recarrega o DataTable de parceiros via ControllerParceiro. Usado em: parceiro.jsp */
 function CarregarParceiros() {
 
-    const url = "/agro/ControllerParceiro" + (filtroTipoParceiro ? "?tipo=" + filtroTipoParceiro : "");
+    const url = AGRO_CTX + "/ControllerParceiro" + (filtroTipoParceiro ? "?tipo=" + filtroTipoParceiro : "");
     // Já inicializada: atualiza a URL (filtro por tipo) e recarrega sem destruir.
     if ($.fn.DataTable.isDataTable('#tabelaParceiros')) {
         $('#tabelaParceiros').DataTable().ajax.url(url).load(null, false);
@@ -951,7 +1237,7 @@ function CarregarParceiros() {
             }
         ],
         "language": {
-            "url": 'https://cdn.datatables.net/plug-ins/2.1.6/i18n/pt-BR.json'
+            "url": DT_IDIOMA_URL
         }
     });
 }
@@ -1002,7 +1288,7 @@ $(document).on("click", "#btnConfirmarDesativar", function () {
         return;
 
     $.ajax({
-        url: `/agro/ControllerParceiro`,
+        url: `/ControllerParceiro`,
         method: "POST",
         contentType: "application/json",
         data: JSON.stringify({
@@ -1028,7 +1314,7 @@ $(document).on("click", "#btnConfirmarDesativar", function () {
 /** Carrega totais (total/ativos/inativos) e atualiza os badges de resumo na tela. Usado em: parceiro.jsp */
 function carregarResumoParceiros() {
     $.ajax({
-        url: "/agro/ControllerParceiro?acao=dados", // importante!
+        url: AGRO_CTX + "/ControllerParceiro?acao=dados", // importante!
         method: "get",
         dataType: "json",
         success: function (dados) {
@@ -1073,6 +1359,10 @@ function salvarParceiroModal() {
         email: $("#email").val(),
         telefone: $("#telefone").val(),
         cep: $("#cep").val(),
+        logradouro: $("#logradouro").val(),
+        bairro: $("#bairro").val(),
+        cidade: $("#cidade").val(),
+        uf: $("#uf").val(),
         numero: $("#numero").val(),
         complemento: $("#complemento").val(),
         situacao: $("#situacao").val(),
@@ -1090,7 +1380,7 @@ function salvarParceiroModal() {
     }
 
     $.ajax({
-        url: "/agro/ControllerParceiro",
+        url: AGRO_CTX + "/ControllerParceiro",
         method: "POST",
         contentType: "application/json; charset=utf-8",
         dataType: "json",
@@ -1112,7 +1402,7 @@ function salvarParceiroModal() {
 /** Busca os dados de um parceiro por id e preenche o formulário para edição. Usado em: CadastroParceiro.jsp (modo update via ?id=) */
 function carregarDadosParceiro(id) {
   $.ajax({
-    url: `/agro/ControllerParceiro?id=${id}`,
+    url: `${AGRO_CTX}/ControllerParceiro?id=${id}`,
     method: "GET",
     dataType: "json",
     success: function (parceiro) {
@@ -1129,7 +1419,12 @@ function carregarDadosParceiro(id) {
       $("#cep").val(parceiro.Cep || "");
       $("#numero").val(parceiro.numero|| "");
       $("#complemento").val(parceiro.complemento|| "");
-       preencherEnderecoViaCep(parceiro.Cep || "" );
+      // Endereço gravado; o ViaCEP só completa cadastros antigos sem endereço
+      $("#logradouro").val(parceiro.logradouro || "");
+      $("#bairro").val(parceiro.bairro || "");
+      $("#cidade").val(parceiro.cidade || "");
+      $("#uf").val(parceiro.uf || "");
+      if (!parceiro.logradouro && !parceiro.cidade) preencherEnderecoViaCep(parceiro.Cep || "");
       $("#razao").val(parceiro.razaoSocialPessoaCnpj);
       $("#cnpj").val(parceiro.cnpjPessoaCnpj);
       $("#inscricaoestadual").val(parceiro.inscricaoEstadualPessoaCnpj);
@@ -1139,8 +1434,6 @@ function carregarDadosParceiro(id) {
       const sit = (parceiro.situacaoPessoa === true || parceiro.situacaoPessoa === "true") ? "true" : "false";
       $("#situacao").val(sit);
 
-      // Preenche logradouro, bairro, cidade, uf via cep
-      if (parceiro.cepPessoa) preencherEnderecoViaCep(parceiro.cepPessoa);
     },
     error: function (xhr) {
       console.error("Erro GET parceiro:", xhr.responseText);
@@ -1171,6 +1464,10 @@ function salvarParceiroCreateOuUpdate()
     email: $("#email").val(),
     telefone: $("#telefone").val(),
     cep: $("#cep").val(),
+    logradouro: $("#logradouro").val(),
+    bairro: $("#bairro").val(),
+    cidade: $("#cidade").val(),
+    uf: $("#uf").val(),
     numero: $("#numero").val(),
     complemento: $("#complemento").val(),
     situacao: $("#situacao").val(),
@@ -1186,7 +1483,7 @@ function salvarParceiroCreateOuUpdate()
   }
 
   $.ajax({
-      url: "/agro/ControllerParceiro",
+      url: AGRO_CTX + "/ControllerParceiro",
   method: "POST",
   contentType: "application/json; charset=utf-8",
   dataType: "json",
@@ -1199,12 +1496,12 @@ function salvarParceiroCreateOuUpdate()
           let msgSucesso =resp.msg || "Parceiro cadastrado com sucesso!";
            sessionStorage.setItem("mensagemAlerta", msgSucesso);
       sessionStorage.setItem("tipoAlerta", "success");
-      window.location.href = "/agro/view/admin/parceiro.jsp";
+      window.location.href = AGRO_CTX + "/view/admin/parceiro.jsp";
       }else{
           let msgSucesso =resp.msg || "Parceiro atualizado com sucesso!";
            sessionStorage.setItem("mensagemAlerta", msgSucesso);
       sessionStorage.setItem("tipoAlerta", "success");
-      window.location.href = "/agro/view/admin/parceiro.jsp";
+      window.location.href = AGRO_CTX + "/view/admin/parceiro.jsp";
       }
     
      
@@ -1395,7 +1692,7 @@ function initFuncionarioCadastro() {
   var editId = urlParams.get('id');
   if (editId) {
     $.ajax({
-      url: (window.__ctxPath || '') + '/ControllerFuncionario?id=' + editId,
+      url: AGRO_CTX + '/ControllerFuncionario?id=' + editId,
       method: 'GET',
       dataType: 'json',
       success: function (f) {
@@ -1534,7 +1831,7 @@ function initFuncionarioCadastro() {
       atualizarBotaoSalvar();
       return;
     }
-    $.getJSON((window.__ctxPath || '') + '/ControllerFuncionario',
+    $.getJSON(AGRO_CTX + '/ControllerFuncionario',
       { existe: campo, valor: valor, excluir: editId })
       .done(function (r) {
         var existe = !!(r && r.existe);
@@ -1664,7 +1961,7 @@ function initFuncionarioCadastro() {
       };
 
       $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerFuncionario',
+        url: AGRO_CTX + '/ControllerFuncionario',
         method: 'POST',
         contentType: 'application/json; charset=utf-8',
         dataType: 'json',
@@ -1674,7 +1971,7 @@ function initFuncionarioCadastro() {
           if (res && res.ok) {
             sessionStorage.setItem('mensagemAlerta', msg);
             sessionStorage.setItem('tipoAlerta', 'success');
-            window.location.href = (window.__ctxPath || '') + '/view/admin/Colaboradores.jsp';
+            window.location.href = AGRO_CTX + '/view/admin/Colaboradores.jsp';
           } else {
             if (typeof mostrarAlerta === 'function') {
               mostrarAlerta(msg, 'danger', '#alerta', 5000);
@@ -1698,13 +1995,6 @@ function initFuncionarioCadastro() {
 /***Configuração geral****/
 $(function () {
     initValidacaoEmailAutomatica();
-});
-
-/* Atualiza referência de ctxPath legada para o CTX global */
-$(function () {
-    if (typeof window.__ctxPath === 'undefined') {
-        window.__ctxPath = window.CTX || '';
-    }
 });
 
 /******************************************************************************************************/
@@ -1792,57 +2082,26 @@ $(document).ready(function () {
     });
 });
 
-/* ========== AtualizarParceiro.jsp ========== */
+/* ========== view/admin/index.jsp (dashboard admin) — KPIs ========== */
 $(document).ready(function () {
-    if (!$('#cnpjPessoaCnpj').length) return;
+    if (!$('#kpiFuncionarios').length) return;
 
-    $('#telefonepessoa').mask('(00) 00000-0000');
-    $('#cnpjPessoaCnpj').mask('00.000.000/0000-00');
-    $('#inscricaoEstadualPessoaCnpj').mask('000.000.000.000');
-    $('#cep').mask('00000-000');
+    $.getJSON(CTX + '/ControllerFuncionario?ativos=true', function (lista) {
+        $('#kpiFuncionarios').text(Array.isArray(lista) ? lista.length : 0);
+    });
+
+    $.getJSON(CTX + '/ControllerParceiro?acao=dados', function (dados) {
+        $('#kpiParceiros').text(dados && dados.total != null ? dados.total : 0);
+    });
+
+    $.getJSON(CTX + '/ControllerAlimento', function (lista) {
+        $('#kpiAlimentos').text(Array.isArray(lista) ? lista.length : 0);
+    });
+
+    $.getJSON(CTX + '/ControllerAreaProducao', function (lista) {
+        $('#kpiAreas').text(Array.isArray(lista) ? lista.length : 0);
+    });
 });
-
-/** Limpa os campos de endereço do formulário quando o CEP não é encontrado. Usado em: AtualizarParceiro.jsp */
-function limpa_formulario_cep_atualizarParceiro() {
-    $('#endereco').val('');
-    $('#bairro').val('');
-    $('#cidade').val('');
-    $('#estado').val('');
-}
-
-/** Callback JSONP do ViaCEP; preenche os campos de endereço ou exibe alerta se CEP inválido. Usado em: AtualizarParceiro.jsp */
-function meu_callback(conteudo) {
-    if (!('erro' in conteudo)) {
-        $('#endereco').val(conteudo.logradouro);
-        $('#bairro').val(conteudo.bairro);
-        $('#cidade').val(conteudo.localidade);
-        $('#estado').val(conteudo.uf);
-    } else {
-        limpa_formulario_cep_atualizarParceiro();
-        alert('CEP não encontrado.');
-    }
-}
-
-/** Valida o CEP digitado e injeta script JSONP do ViaCEP para preenchimento automático do endereço. Chamado via onblur no campo CEP. Usado em: AtualizarParceiro.jsp */
-function pesquisacep(valor) {
-    var cep = valor.replace(/\D/g, '');
-    if (cep !== '') {
-        if (/^[0-9]{8}$/.test(cep)) {
-            $('#endereco').val('...');
-            $('#bairro').val('...');
-            $('#cidade').val('...');
-            $('#estado').val('...');
-            var script = document.createElement('script');
-            script.src = 'https://viacep.com.br/ws/' + cep + '/json/?callback=meu_callback';
-            document.body.appendChild(script);
-        } else {
-            limpa_formulario_cep_atualizarParceiro();
-            alert('Formato de CEP inválido.');
-        }
-    } else {
-        limpa_formulario_cep_atualizarParceiro();
-    }
-}
 
 /* ========== classificacao.jsp ========== */
 $(document).ready(function () {
@@ -1872,8 +2131,13 @@ $(document).ready(function () {
         let unidade = $('#unidade').val().trim();
         let valor   = $('#valor').val().trim();
         let tipo    = $('#tipo').val().trim();
+        let classificacao = $('#classificacao').val();
         if (!despesa || !unidade || !valor || !tipo) {
             mostrarAlerta('Todos os campos são obrigatórios.', 'danger', '#alertModalCadastro');
+            return;
+        }
+        if (!classificacao) {
+            mostrarAlerta('Selecione a classificação (Fixo ou Variável).', 'danger', '#alertModalCadastro');
             return;
         }
         if (despesa.length > 50 || unidade.length > 2 || tipo.length > 20) {
@@ -1884,8 +2148,34 @@ $(document).ready(function () {
             mostrarAlerta('Formato inválido de valor.', 'warning', '#alertModalCadastro', 4000);
             return;
         }
-        salvarDespesasCustos(despesa, unidade, valor, tipo);
+        // V28: caixa de colheita / embalagem por alimento e área
+        let categoria = $('#dcCategoria').val() || 'GERAL';
+        let caixa = {categoria: categoria};
+        if (categoria !== 'GERAL') {
+            let tipoCaixa = $('#dcTipoCaixa').val();
+            if (tipoCaixa === '__OUTRO__') tipoCaixa = $('#dcTipoCaixaOutro').val().trim();
+            if (!$('#dcAlimento').val() || !$('#dcArea').val()) {
+                mostrarAlerta('Selecione o alimento e a área de produção.', 'danger', '#alertModalCadastro');
+                return;
+            }
+            if (!tipoCaixa) {
+                mostrarAlerta('Informe o tipo de caixa/embalagem.', 'danger', '#alertModalCadastro');
+                return;
+            }
+            caixa.idAlimento = $('#dcAlimento').val();
+            caixa.idArea = $('#dcArea').val();
+            caixa.tipoCaixa = tipoCaixa;
+        }
+        // V32: forma de cálculo e Romaneio (checkbox sempre enviado como true/false)
+        caixa.formaCalculo = $('#dcFormaCalculo').val() || 'FIXO';
+        caixa.aplicaRomaneio = $('#dcAplicaRomaneio').is(':checked') ? 'true' : 'false';
+        salvarDespesasCustos(despesa, unidade, valor, tipo, classificacao, caixa);
     });
+
+    carregarSelectsCaixaDespesasCustos();
+    $('#dcCategoria, #dcTipoCaixa').on('change', alternarCamposCaixaDespesasCustos);
+    $('#dcFormaCalculo').on('change', function () { dcAtualizarPrefixoValor('#dcFormaCalculo', '#dcValorPrefixo'); });
+    $('#dcAtuFormaCalculo').on('change', function () { dcAtualizarPrefixoValor('#dcAtuFormaCalculo', '#dcAtuValorPrefixo'); });
 
     $('#formAtualizacao').on('submit', function (e) {
         e.preventDefault();
@@ -1894,16 +2184,26 @@ $(document).ready(function () {
         let unidade = $('#atualizacaoUnidade').val().trim();
         let valor   = $('#atualizacaoValor').val().trim();
         let tipo    = $('#atualizacaoTipo').val().trim();
+        let classificacao = $('#atualizacaoClassificacao').val();
         if (!despesa || !unidade || !valor || !tipo) {
             ExibirAlerta('Erro', 'Todos os campos são obrigatórios.');
             return;
         }
-        atualizarDespesasCustos(id, despesa, unidade, valor, tipo);
+        if (!classificacao) {
+            ExibirAlerta('Erro', 'Selecione a classificação (Fixo ou Variável).');
+            return;
+        }
+        atualizarDespesasCustos(id, despesa, unidade, valor, tipo, classificacao, {
+            formaCalculo: $('#dcAtuFormaCalculo').val() || 'FIXO',
+            aplicaRomaneio: $('#dcAtuAplicaRomaneio').is(':checked') ? 'true' : 'false'
+        });
     });
 
     $('#modalCadastro').on('show.bs.modal hidden.bs.modal', function () {
         $('#formCadastro')[0].reset();
         $('#alertModalCadastro').removeClass().addClass('alert d-none').empty();
+        alternarCamposCaixaDespesasCustos();
+        dcAtualizarPrefixoValor('#dcFormaCalculo', '#dcValorPrefixo');
     });
 });
 
@@ -1924,7 +2224,7 @@ $(document).ready(function () {
 
     // Pré-requisito: alimento precisa de ao menos uma Classificação cadastrada.
     window.__classifCount = null;
-    $.getJSON('/agro/ClassificacaoServlet', function (cs) { window.__classifCount = (cs || []).length; });
+    $.getJSON(AGRO_CTX + '/ClassificacaoServlet', function (cs) { window.__classifCount = (cs || []).length; });
 
     $('#modalFormulario').on('show.bs.modal', function (e) {
         if (window.__classifCount === 0) {
@@ -1971,6 +2271,8 @@ $(document).ready(function () {
 
     // Salvar edição do modal
     $("#btnSalvarParceiro").on("click", salvarParceiroModal);
+    // CEP do modal: ViaCEP preenche o endereço (campos continuam editáveis)
+    $("#cep").on("blur", function () { preencherEnderecoViaCep($(this).val()); });
 });
 
 /* ========== AtualizacaoAlimento.jsp ========== */
@@ -2071,7 +2373,7 @@ $(document).ready(function () {
             return;
         }
         $.ajax({
-            url: CTX + '/ControllerParceiro?cnpj=' + cnpj,
+            url: AGRO_CTX + '/ControllerParceiro?cnpj=' + cnpj,
             method: 'GET', dataType: 'json',
             success: function (res) {
                 $('#spinner-cnpj').addClass('d-none');
@@ -2129,7 +2431,7 @@ $(document).ready(function () {
         const id      = parseInt($('#situacaoId').val());
         const novaSit = $('#situacaoNova').val() === 'true';
         $.ajax({
-            url: CTX + '/ControllerFuncionario',
+            url: AGRO_CTX + '/ControllerFuncionario',
             method: 'POST', contentType: 'application/json',
             data: JSON.stringify({ acao: 'delete', id: id, situacao: novaSit }),
             success: function (res) {
@@ -2155,7 +2457,7 @@ let dadosFuncionarios  = [];
  */
 function CarregarFuncionarios() {
     $.ajax({
-        url: CTX + '/ControllerFuncionario',
+        url: AGRO_CTX + '/ControllerFuncionario',
         method: 'GET', dataType: 'json',
         success: function (lista) {
             dadosFuncionarios = Array.isArray(lista) ? lista : [];
@@ -2182,7 +2484,7 @@ function CarregarFuncionarios() {
                           render: function (_, __, row) { return botoesAcaoColaborador(row); }
                         }
                     ],
-                    language: { url: 'https://cdn.datatables.net/plug-ins/1.11.5/i18n/pt-BR.json' },
+                    language: { url: DT_IDIOMA_URL },
                     order: [[1, 'asc']],
                     columnDefs: [{ targets: -1, className: 'text-center' }]
                 });
@@ -2295,7 +2597,7 @@ function salvarEdicao() {
         complemento: $('#editComplemento').val()
     };
     $.ajax({
-        url: CTX + '/ControllerFuncionario',
+        url: AGRO_CTX + '/ControllerFuncionario',
         method: 'POST', contentType: 'application/json',
         data: JSON.stringify(payload),
         success: function (res) {
@@ -2317,7 +2619,13 @@ function abrirModalSituacao(id, nome, situacaoAtual) {
     const novaSit = !situacaoAtual;
     $('#situacaoNova').val(novaSit);
     const acao = novaSit ? 'reativar' : 'desativar';
-    $('#textoConfirmacaoSituacao').html('Deseja <strong>' + acao + '</strong> o funcionário <strong>' + nome + '</strong>?');
+    // P2-22: o nome vem do banco. Antes era concatenado dentro de .html(), o que
+    // executava qualquer marcacao gravada no cadastro (XSS armazenado). Agora a
+    // marcacao e fixa e o dado entra por .text(), que nunca interpreta HTML.
+    $('#textoConfirmacaoSituacao')
+        .html('Deseja <strong class="js-acao"></strong> o funcionário <strong class="js-nome"></strong>?')
+        .find('.js-acao').text(acao).end()
+        .find('.js-nome').text(nome);
     $('#modalSituacao').modal('show');
 }
 
@@ -2363,7 +2671,7 @@ function initPerfilDiarista() {
 
 function carregarPerfilDiarista(id, periodo) {
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerDiarista?acao=perfil&id=' + id + '&periodo=' + periodo,
+        url: AGRO_CTX + '/ControllerDiarista?acao=perfil&id=' + id + '&periodo=' + periodo,
         method: 'GET', dataType: 'json',
         success: function (data) {
             renderHeaderDiarista(data);
@@ -2508,7 +2816,7 @@ function marcarValeDescontadoDiarista(idVale) {
 
 function postDiarista(payload, onOk, alertaSel) {
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerDiarista',
+        url: AGRO_CTX + '/ControllerDiarista',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify(payload), dataType: 'json',
         success: function (r) {
@@ -2547,7 +2855,7 @@ function initPerfilEmpreita() {
 
 function carregarPerfilEmpreita(id, periodo) {
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerEmpreita?acao=perfil&id=' + id + '&periodo=' + periodo,
+        url: AGRO_CTX + '/ControllerEmpreita?acao=perfil&id=' + id + '&periodo=' + periodo,
         method: 'GET', dataType: 'json',
         success: function (data) {
             renderHeaderEmpreita(data);
@@ -2711,7 +3019,7 @@ function marcarValeDescontadoEmpreita(idVale) {
 
 function postEmpreita(payload, onOk, alertaSel) {
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerEmpreita',
+        url: AGRO_CTX + '/ControllerEmpreita',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify(payload), dataType: 'json',
         success: function (r) {
@@ -2749,7 +3057,7 @@ function initPerfilProducao() {
 
 function carregarPerfilProducao(id, periodo) {
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerProducao?acao=perfil&id=' + id + '&periodo=' + periodo,
+        url: AGRO_CTX + '/ControllerProducao?acao=perfil&id=' + id + '&periodo=' + periodo,
         method: 'GET', dataType: 'json',
         success: function (data) {
             window.__idProducao = data.funcionario ? data.funcionario.idPessoa : id;
@@ -2759,10 +3067,13 @@ function carregarPerfilProducao(id, periodo) {
             renderCardsProducao(data);
             popularTipoCaixaSelect();
             renderTabelaCaixas(data.lancamentos || []);
+            renderTabelaCaixasDiario(data.lancamentosDiario || []);
             renderPrecos(data);
             renderTabelaValesProducao(data.vales || []);
             renderFechamentoProducao(data);
-            window.__pgCtx = { id: parseInt(id), periodo: periodo, tipo: 'PRODUCAO', valor: data.valorLiquido };
+            // valor = (manual + Diário concluído) − vales; composicao é só informativa (mostrada no modal).
+            window.__pgCtx = { id: parseInt(id), periodo: periodo, tipo: 'PRODUCAO', valor: data.valorLiquido,
+                               composicao: composicaoProducaoTxt(data) };
             carregarPagamentos();
         },
         error: function () { mostrarAlerta('Erro ao carregar perfil de produção.', 'danger', '#alerta', 5000); }
@@ -2802,8 +3113,58 @@ function renderHeaderProducao(data) {
     $('#precoAno').text('(' + (data.ano || '') + ')');
 }
 
+/* Caixas do Diário de Campo (regime PRODUCAO) — só leitura; só diário CONCLUIDA entra no total. */
+function totalCaixasProducao(data) {
+    return (Number(data.totalCaixas) || 0) + (Number(data.caixasDiario) || 0);
+}
+function composicaoProducaoTxt(data) {
+    var txt = 'Manual ' + formatBRL(data.valorManual || 0) + ' + Diário ' + formatBRL(data.valorDiario || 0)
+            + ' = ' + formatBRL(data.valorProducao || 0);
+    if (Number(data.totalVales) > 0) txt += ' − Vales ' + formatBRL(data.totalVales) + ' = ' + formatBRL(data.valorLiquido || 0);
+    return txt;
+}
+function escProducao(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function renderTabelaCaixasDiario(lancs) {
+    var tbody = $('#bodyCaixasDiario').empty();
+    if (!lancs.length) {
+        tbody.append('<tr><td colspan="8" class="text-center text-muted py-3">Nenhuma caixa lançada no Diário no período.</td></tr>');
+        return;
+    }
+    lancs.forEach(function (l) {
+        var areaTalhao = [l.area, l.talhao].filter(Boolean).map(escProducao).join(' / ') || '—';
+        // Uma embalagem por linha (rótulo vem do servidor); sem como identificar com segurança → "—".
+        var tipo = l.tipoCaixaRotulo ? escProducao(l.tipoCaixaRotulo) : '—';
+        var num = escProducao(l.numeroDiario || l.idDiario);
+        var link = l.idArea
+            ? '<a href="' + AGRO_CTX + '/view/admin/DetalheAreaProducao.jsp?id=' + parseInt(l.idArea, 10)
+              + '" title="Abrir a área (lista de diários)">' + num + '</a>'
+            : num;
+        var badge = l.contaNoTotal ? ''
+            : ' <span class="badge bg-warning text-dark" title="Diário ainda em andamento: entra no total quando for concluído">'
+              + 'Em andamento — fora do total</span>';
+        tbody.append('<tr' + (l.contaNoTotal ? '' : ' class="text-muted"') + '>'
+            + '<td>' + formatDataBR(l.data) + '</td>'
+            + '<td>' + escProducao(l.atividade || '—') + '</td>'
+            + '<td>' + areaTalhao + '</td>'
+            + '<td>' + tipo + '</td>'
+            + '<td class="text-end">' + Number(l.caixas || 0).toLocaleString('pt-BR') + '</td>'
+            + '<td class="text-end">' + formatBRL(l.precoPorCaixa) + '</td>'
+            + '<td class="text-end fw-bold">' + formatBRL(l.valor) + '</td>'
+            + '<td class="text-nowrap">' + link + badge + '</td></tr>');
+    });
+}
+// Mostra a composição do total (Manual + Diário) no modal de Pagamento compartilhado, só no perfil Produção.
+$(document).on('shown.bs.modal', '#modalPagamento', function () {
+    var ctx = window.__pgCtx || {};
+    if (ctx.tipo !== 'PRODUCAO' || !ctx.composicao) return;
+    $('#pgPrazoInfo').text(ctx.composicao).removeClass('d-none');
+});
+
 function renderCardsProducao(data) {
-    $('#cardTotalCaixas').text(data.totalCaixas || 0);
+    $('#cardTotalCaixas').text(totalCaixasProducao(data).toLocaleString('pt-BR'));
     $('#cardValorProducao').text(formatBRL(data.valorProducao || 0));
     $('#cardTotalVales').text(formatBRL(data.totalVales || 0));
     $('#cardLiquido').text(formatBRL(data.valorLiquido || 0));
@@ -2938,7 +3299,9 @@ function renderTabelaValesProducao(vales) {
 function renderFechamentoProducao(data) {
     $('#painelFechamentoProducao').html(
         '<table class="table table-sm mb-0">'
-        + '<tr><td>Total de caixas</td><td class="text-end fw-bold">' + (data.totalCaixas || 0) + '</td></tr>'
+        + '<tr><td>Total de caixas</td><td class="text-end fw-bold">' + totalCaixasProducao(data).toLocaleString('pt-BR') + '</td></tr>'
+        + '<tr><td class="ps-3 small text-muted">Manual</td><td class="text-end small">' + formatBRL(data.valorManual) + '</td></tr>'
+        + '<tr><td class="ps-3 small text-muted">Diário de Campo (concluído)</td><td class="text-end small">' + formatBRL(data.valorDiario) + '</td></tr>'
         + '<tr><td>Valor Produção</td><td class="text-end text-success fw-bold">' + formatBRL(data.valorProducao) + '</td></tr>'
         + '<tr><td>Total Vales</td><td class="text-end text-warning">- ' + formatBRL(data.totalVales) + '</td></tr>'
         + '<tr class="table-success"><td class="fw-bold">Valor Líquido</td>'
@@ -2968,11 +3331,16 @@ function marcarValeDescontadoProducao(idVale) {
 
 function postProducao(payload, onOk, alertaSel) {
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerProducao',
+        url: AGRO_CTX + '/ControllerProducao',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify(payload), dataType: 'json',
         success: function (r) {
             if (r.ok) { if (r.msg) mostrarAlerta(r.msg, 'success', '#alerta', 3000); if (onOk) onOk(); }
+            else if (r.confirmar) {
+                // Já há caixas do Diário de Campo nesta data: só grava se o usuário confirmar.
+                if (confirm(r.msg + '\n\nLançar mesmo assim?'))
+                    postProducao($.extend({}, payload, { confirmardiario: true }), onOk, alertaSel);
+            }
             else mostrarAlerta(r.msg || 'Falha na operação.', 'danger', alertaSel || '#alerta', 4000);
         },
         error: function () { mostrarAlerta('Erro de conexão.', 'danger', alertaSel || '#alerta', 4000); }
@@ -3004,7 +3372,7 @@ function abrirModalPagamento() {
     $('#pgBanco,#pgAgencia,#pgConta,#pgChavePix,#pgObs').val('');
     $('#alertaPagamento').addClass('d-none');
     if (ctx.tipo === 'CLT' && ctx.periodo) {
-        $.getJSON((window.__ctxPath || '') + '/ControllerPagamento', { acao: 'prazoclt', periodo: ctx.periodo })
+        $.getJSON(AGRO_CTX + '/ControllerPagamento', { acao: 'prazoclt', periodo: ctx.periodo })
             .done(function (r) {
                 if (r && r.ok) $('#pgPrazoInfo').text('Prazo CLT: pagar até ' + formatDataBR(r.prazo) +
                     ' (5º dia útil do mês seguinte).').removeClass('d-none');
@@ -3029,7 +3397,7 @@ function salvarPagamento() {
         banco: $('#pgBanco').val(), agencia: $('#pgAgencia').val(), conta: $('#pgConta').val(),
         chavepix: $('#pgChavePix').val() };
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerPagamento', method: 'POST',
+        url: AGRO_CTX + '/ControllerPagamento', method: 'POST',
         contentType: 'application/json; charset=utf-8', data: JSON.stringify(payload), dataType: 'json',
         success: function (r) {
             if (r.ok) { $('#modalPagamento').modal('hide'); mostrarAlerta(r.msg, 'success', '#alerta', 3000); carregarPagamentos(); }
@@ -3042,7 +3410,7 @@ function salvarPagamento() {
 function carregarPagamentos() {
     var ctx = window.__pgCtx || {};
     if (!ctx.id || !$('#bodyPagamentos').length) return;
-    $.getJSON((window.__ctxPath || '') + '/ControllerPagamento', { acao: 'listar', id: ctx.id, periodo: ctx.periodo })
+    $.getJSON(AGRO_CTX + '/ControllerPagamento', { acao: 'listar', id: ctx.id, periodo: ctx.periodo })
         .done(function (lista) {
             var tbody = $('#bodyPagamentos').empty();
             if (!lista || !lista.length) {
@@ -3066,7 +3434,7 @@ function carregarPagamentos() {
 function excluirPagamento(id) {
     if (!confirm('Excluir este pagamento?')) return;
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerPagamento', method: 'POST',
+        url: AGRO_CTX + '/ControllerPagamento', method: 'POST',
         contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'excluir', idpagamento: id }), dataType: 'json',
         success: function () { carregarPagamentos(); }
@@ -3130,7 +3498,7 @@ function initPerfilCLT() {
 
 function carregarPerfilCLT(idFuncionario, periodo) {
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT?acao=perfil&id=' + idFuncionario + '&periodo=' + periodo,
+        url: AGRO_CTX + '/ControllerCLT?acao=perfil&id=' + idFuncionario + '&periodo=' + periodo,
         method: 'GET',
         dataType: 'json',
         success: function (data) {
@@ -3205,7 +3573,7 @@ function renderHeaderCLT(data) {
 
     window.__idCLT = f.idPessoa;
     window.__idVinculo = v ? v.idVinculo : null;
-    window.__vinculoAtivo = vinculoAtivo;
+    window.__vinculoAtivo = temAtivo;
 }
 
 function renderCardsCLT(data) {
@@ -3347,7 +3715,7 @@ function salvarPontoCLT(idFuncionario) {
     if (editId) payload.idponto = editId;
 
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerPontoEletronico',
+        url: AGRO_CTX + '/ControllerPontoEletronico',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify(payload), dataType: 'json',
         success: function (r) {
@@ -3384,7 +3752,7 @@ function editarPontoCLT(idPonto) {
 function excluirPontoCLT(idPonto) {
     if (!confirm('Excluir este registro de ponto?')) return;
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerPontoEletronico',
+        url: AGRO_CTX + '/ControllerPontoEletronico',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'excluir_ponto', idponto: idPonto }), dataType: 'json',
         success: function (r) {
@@ -3409,7 +3777,7 @@ function salvarFaltaCLT(idFuncionario) {
     var data = $('#faltaData').val();
     if (!data) { mostrarAlerta('Informe a data.', 'warning', '#alertaFalta', 3000); return; }
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({
             acao: 'registrarFalta', idpessoa: parseInt(idFuncionario),
@@ -3431,7 +3799,7 @@ function salvarFaltaCLT(idFuncionario) {
 function excluirFaltaCLT(idFalta) {
     if (!confirm('Remover esta falta?')) return;
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'excluirFalta', idfalta: idFalta }), dataType: 'json',
         success: function (r) {
@@ -3448,7 +3816,7 @@ function salvarValeCLT(idFuncionario) {
         mostrarAlerta('Informe valor e data.', 'warning', '#alertaVale', 3000); return;
     }
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({
             acao: 'registrarVale', idpessoa: parseInt(idFuncionario),
@@ -3470,7 +3838,7 @@ function salvarValeCLT(idFuncionario) {
 function excluirValeCLT(idVale) {
     if (!confirm('Excluir este vale?')) return;
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'excluirVale', idvale: idVale }), dataType: 'json',
         success: function (r) {
@@ -3483,7 +3851,7 @@ function excluirValeCLT(idVale) {
 function marcarValeDescontadoCLT(idVale) {
     if (!confirm('Marcar este vale como descontado?')) return;
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'marcarValeDescontado', idvale: idVale }), dataType: 'json',
         success: function (r) {
@@ -3499,7 +3867,7 @@ function salvarSalarioCLT(idFuncionario) {
         mostrarAlerta('Informe um salário válido.', 'warning', '#alertaSalario', 3000); return;
     }
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({
             acao: 'atualizarSalario', idpessoa: parseInt(idFuncionario),
@@ -3528,7 +3896,7 @@ function desligarVinculoCLT(idFuncionario) {
     var iso = converterDataParaISO((data || '').trim());
     var motivo = prompt('Motivo do desligamento (opcional):', '') || '';
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'desligarvinculo', idpessoa: parseInt(idFuncionario),
                                datafim: iso, motivo: motivo }),
@@ -3548,7 +3916,7 @@ function readmitirVinculoCLT(idFuncionario) {
     var iso = converterDataParaISO((data || '').trim());
     var cargo = prompt('Cargo no novo vínculo:', $('#cargoMatricula').text().split(' · ')[0] || '') || '';
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'readmitir', idpessoa: parseInt(idFuncionario),
                                dataadmissao: iso, cargo: cargo }),
@@ -3565,7 +3933,7 @@ function readmitirVinculoCLT(idFuncionario) {
 function alterarStatus(status) {
     if (!window.__idCLT) return;
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'atualizarStatus', idpessoa: window.__idCLT, statusemprego: status }),
         dataType: 'json',
@@ -3584,7 +3952,7 @@ function calcularFechamentoCLT(idFuncionario, periodo) {
     if (!confirm('Calcular o fechamento de ' + periodo + '? Os vales pendentes do mês serão marcados como descontados.')) return;
     $('#btnCalcular').prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Calculando...');
     $.ajax({
-        url: (window.__ctxPath || '') + '/ControllerCLT',
+        url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'calcularFechamento', idpessoa: parseInt(idFuncionario), periodo: periodo }),
         dataType: 'json',
@@ -3657,14 +4025,14 @@ $(document).ready(function () {
         mostrarAlerta(msg, sessionStorage.getItem('tipoAlerta') || 'success', '#alertPage');
         sessionStorage.removeItem('mensagemAlerta'); sessionStorage.removeItem('tipoAlerta');
     }
-    $('#tabelaAreas').DataTable({ language: { url: 'https://cdn.datatables.net/plug-ins/1.11.5/i18n/pt_BR.json' } });
+    $('#tabelaAreas').DataTable({ language: { url: DT_IDIOMA_URL } });
     apCarregarLista();
     autoRefreshTabela('areas', apCarregarLista, 15000);
 });
 
 function apCarregarLista() {
     var tabela = $('#tabelaAreas').DataTable();
-    $.get(CTX + '/ControllerAreaProducao', function (dados) {
+    $.get(AGRO_CTX + '/ControllerAreaProducao', function (dados) {
         tabela.clear();  // limpa só quando os dados chegam (sem flash de tabela vazia)
         dados.forEach(function (a) {
             var badge = a.situacao ? '<span class="badge bg-success">Ativa</span>' : '<span class="badge bg-secondary">Inativa</span>';
@@ -3693,7 +4061,7 @@ function apAbrirDesativar(id, situacao, nome) {
 $(document).on('click', '#btnConfirmarDesativarArea', function () {
     if (areaParaDesativar == null) return;
     $.ajax({
-        url: CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json',
+        url: AGRO_CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json',
         data: JSON.stringify({ acao: 'desativar', idareaproducao: areaParaDesativar, situacao: areaSituacaoAtual }),
         success: function (res) {
             $('#modalDesativarArea').modal('hide');
@@ -3704,13 +4072,32 @@ $(document).on('click', '#btnConfirmarDesativarArea', function () {
     });
 });
 
+/** Máscara dinâmica de CPF (11) / CNPJ (14) no campo do produtor. Usado em: Cadastro/AtualizarAreaProducao.jsp */
+function apMascaraDocProdutor() {
+    $('#cpfCnpjProdutor').on('input', function () {
+        var d = $(this).val().replace(/\D/g, '').substring(0, 14), r;
+        if (d.length <= 11) {
+            r = d.replace(/^(\d{3})(\d)/, '$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1-$2');
+        } else {
+            r = d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2');
+        }
+        $(this).val(r);
+    });
+}
+/** Vazio é aceito (campo opcional); preenchido precisa ter 11 ou 14 dígitos. */
+function apDocProdutorValido(v) {
+    var n = (v || '').replace(/\D/g, '').length;
+    return n === 0 || n === 11 || n === 14;
+}
+
 /* ---------------- CADASTRO (CadastroAreaProducao.jsp) ---------------- */
 $(document).ready(function () {
     if (!$('#formCadastroArea').length) return;
     $('#cepArea').mask('00000-000');
     $('#cepArea').on('blur', function () { preencherEnderecoViaCep($(this).val()); });
+    apMascaraDocProdutor();
 
-    $.getJSON(CTX + '/ControllerAreaProducao?alimentos=1', function (lista) {
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao?alimentos=1', function (lista) {
         apAlimentosCache = lista;
         apAddQuadraRow();  // começa com uma linha
     });
@@ -3755,14 +4142,23 @@ function apSalvarCadastro() {
         cep: $('#cepArea').val().trim(),
         numero: parseInt($('#numeroArea').val()) || 0,
         complemento: $('#complementoArea').val().trim(),
+        logradouro: $('#logradouro').val().trim(),
+        bairro: $('#bairro').val().trim(),
+        municipio: $('#cidade').val().trim(),
+        uf: $('#uf').val().trim().toUpperCase(),
+        cpfCnpjProdutor: $('#cpfCnpjProdutor').val().trim(),
+        inscricaoEstadual: $('#inscricaoEstadual').val().trim(),
         quadras: quadras
     };
     if (!payload.propriedadeareaproducao || !payload.proprietarioareaproducao || !payload.siglasareaproducao) {
         mostrarAlerta('Propriedade, proprietário e sigla são obrigatórios.', 'danger', '#alertFormArea'); return;
     }
+    if (!apDocProdutorValido(payload.cpfCnpjProdutor)) {
+        mostrarAlerta('CPF/CNPJ do produtor deve ter 11 ou 14 dígitos.', 'danger', '#alertFormArea'); return;
+    }
     if (quadras.length === 0) { mostrarAlerta('Cadastre ao menos uma quadra (com nome).', 'danger', '#alertFormArea'); return; }
     $.ajax({
-        url: CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json',
+        url: AGRO_CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json',
         data: JSON.stringify(payload),
         success: function (res) {
             if (res.ok) {
@@ -3781,14 +4177,21 @@ $(document).ready(function () {
     $('#areaId').val(id);
     $('#cepAreaEdit').mask('00000-000');
     $('#cepAreaEdit').on('blur', function () { preencherEnderecoViaCep($(this).val()); });
+    apMascaraDocProdutor();
 
-    $.getJSON(CTX + '/ControllerAreaProducao?id=' + id, function (a) {
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao?id=' + id, function (a) {
         $('#propEdit').val(a.PropriedadeAreaProducao);
         $('#proprietEdit').val(a.ProprietarioAreaProducao);
         $('#siglaEdit').val(a.SiglasAreaProducao);
         $('#qtdEdit').val(a.QuantidadeTotalPlantasAreaProducao);
         $('#cepAreaEdit').val(a.cep);
-        preencherEnderecoViaCep(a.cep);
+        // endereço gravado na área (não consulta o ViaCEP aqui para não sobrescrever o que foi editado)
+        $('#logradouro').val(a.logradouro || '');
+        $('#bairro').val(a.bairro || '');
+        $('#cidade').val(a.municipio || '');
+        $('#uf').val(a.uf || '');
+        $('#cpfCnpjProdutor').val(a.cpfCnpjProdutor || '').trigger('input');
+        $('#inscricaoEstadual').val(a.inscricaoEstadual || '');
         $('#numeroAreaEdit').val(a.numero);
         $('#complementoAreaEdit').val(a.complemento);
     });
@@ -3801,7 +4204,7 @@ $(document).ready(function () {
 
 /** Popula um select de tipo de planta (mantém a 1ª opção). */
 function apCarregarAlimentos($sel) {
-    $.getJSON(CTX + '/ControllerAreaProducao?alimentos=1', function (lista) {
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao?alimentos=1', function (lista) {
         $sel.find('option:not(:first)').remove();
         lista.forEach(function (a) { $sel.append('<option value="' + a.id + '">' + a.nome + '</option>'); });
     });
@@ -3809,7 +4212,7 @@ function apCarregarAlimentos($sel) {
 function apCarregarQuadrasEdit(id) {
     // Carrega TODAS as quadras (ativas e inativas) — a quadra desativada não é
     // excluída; permanece visível com o status e pode ser reativada.
-    $.getJSON(CTX + '/ControllerAreaProducao?quadras=' + id + '&ativas=false', function (lista) {
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao?quadras=' + id + '&ativas=false', function (lista) {
         var $b = $('#quadrasEditBody').empty();
         if (!lista.length) { $b.append('<tr><td colspan="6" class="text-center text-muted py-2">Sem quadras.</td></tr>'); return; }
         lista.forEach(function (q) {
@@ -3831,13 +4234,22 @@ function apAtualizarArea() {
         siglasareaproducao: $('#siglaEdit').val().trim(),
         cep: $('#cepAreaEdit').val().trim(),
         numero: parseInt($('#numeroAreaEdit').val()) || 0,
-        complemento: $('#complementoAreaEdit').val().trim()
+        complemento: $('#complementoAreaEdit').val().trim(),
+        logradouro: $('#logradouro').val().trim(),
+        bairro: $('#bairro').val().trim(),
+        municipio: $('#cidade').val().trim(),
+        uf: $('#uf').val().trim().toUpperCase(),
+        cpfCnpjProdutor: $('#cpfCnpjProdutor').val().trim(),
+        inscricaoEstadual: $('#inscricaoEstadual').val().trim()
     };
     if (!payload.propriedadeareaproducao || !payload.proprietarioareaproducao || !payload.siglasareaproducao) {
         mostrarAlerta('Propriedade, proprietário e sigla são obrigatórios.', 'danger', '#alertFormAreaEdit'); return;
     }
+    if (!apDocProdutorValido(payload.cpfCnpjProdutor)) {
+        mostrarAlerta('CPF/CNPJ do produtor deve ter 11 ou 14 dígitos.', 'danger', '#alertFormAreaEdit'); return;
+    }
     $.ajax({
-        url: CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
+        url: AGRO_CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
         success: function (res) {
             if (res.ok) {
                 sessionStorage.setItem('mensagemAlerta', res.msg); sessionStorage.setItem('tipoAlerta', 'success');
@@ -3853,7 +4265,7 @@ function apAddQuadraEdit() {
     if (!nome) { mostrarAlerta('Informe o nome da quadra.', 'danger', '#alertQuadra'); return; }
     var payload = { acao: 'addquadra', idareaproducao: id, nomeQuadra: nome, numeroPlantas: parseInt($('#addQuadraPlantas').val()) || 0, areaHa: parseFloat($('#addQuadraArea').val()) || 0, idAlimento: parseInt($('#addQuadraAlimento').val()) || 0 };
     $.ajax({
-        url: CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
+        url: AGRO_CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json', data: JSON.stringify(payload),
         success: function (res) { if (res.ok) { window.location.reload(); } else { mostrarAlerta(res.msg, 'danger', '#alertQuadra'); } },
         error: function () { mostrarAlerta('Erro ao adicionar quadra.', 'danger', '#alertQuadra'); }
     });
@@ -3861,7 +4273,7 @@ function apAddQuadraEdit() {
 function apDesativarQuadra(idQuadra) {
     if (!confirm('Desativar esta quadra? Os dados são preservados e a quadra pode ser reativada.')) return;
     $.ajax({
-        url: CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json',
+        url: AGRO_CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json',
         data: JSON.stringify({ acao: 'desativarquadra', idquadra: idQuadra }),
         success: function () { window.location.reload(); },
         error: function () { mostrarAlerta('Erro ao desativar quadra.', 'danger', '#alertQuadra'); }
@@ -3869,7 +4281,7 @@ function apDesativarQuadra(idQuadra) {
 }
 function apAtivarQuadra(idQuadra) {
     $.ajax({
-        url: CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json',
+        url: AGRO_CTX + '/ControllerAreaProducao', method: 'POST', contentType: 'application/json',
         data: JSON.stringify({ acao: 'ativarquadra', idquadra: idQuadra }),
         success: function () { window.location.reload(); },
         error: function () { mostrarAlerta('Erro ao reativar quadra.', 'danger', '#alertQuadra'); }
@@ -3880,7 +4292,7 @@ function apAtivarQuadra(idQuadra) {
 $(document).ready(function () {
     if (!$('#detalheArea').length) return;
     var id = apGetParam('id');
-    $.getJSON(CTX + '/ControllerAreaProducao?id=' + id, function (a) {
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao?id=' + id, function (a) {
         $('#detProp').text(a.PropriedadeAreaProducao);
         $('#detProp2').text(a.PropriedadeAreaProducao || '');
         $('#detPropriet').text(a.ProprietarioAreaProducao);
@@ -3889,9 +4301,14 @@ $(document).ready(function () {
         $('#detCep').text(a.cep || '—');
         $('#detNumero').text(a.numero || '—');
         $('#detComplemento').text(a.complemento || '—');
+        $('#detLogradouro').text(a.logradouro || '—');
+        $('#detBairro').text(a.bairro || '—');
+        $('#detMunicipio').text(a.municipio ? a.municipio + (a.uf ? ' / ' + a.uf : '') : (a.uf || '—'));
+        $('#detCpfCnpj').text(a.cpfCnpjProdutor || '—');
+        $('#detIe').text(a.inscricaoEstadual || '—');
         $('#detSituacao').html(a.situacao ? '<span class="badge bg-success">Ativa</span>' : '<span class="badge bg-secondary">Inativa</span>');
     });
-    $.getJSON(CTX + '/ControllerAreaProducao?quadras=' + id + '&ativas=false', function (lista) {
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao?quadras=' + id + '&ativas=false', function (lista) {
         var $b = $('#detQuadrasBody').empty();
         if (!lista.length) { $b.append('<tr><td colspan="4" class="text-center text-muted py-2">Sem quadras.</td></tr>'); return; }
         lista.forEach(function (q) {
@@ -3900,16 +4317,38 @@ $(document).ready(function () {
         });
     });
     dcInit(id);   // Diário de Campo escopado a esta área
+    // Vindo do Módulo Colheita ("Cadastrar Colheita" escolhe a área e redireciona pra cá) — abre o
+    // "Novo Diário" já com Colheita pré-selecionada (é o mesmo cadastro, só evita o clique extra).
+    if (apGetParam('abrirColheita') === '1') {
+        dcVeioDaColheita = true;   // ao salvar, volta para a página Colheita (dcSalvar)
+        // Espera também safra e tipos: sem isso, se /ControllerSafra ainda não voltou, dcTemSafra
+        // fica false e aparecia o pré-requisito "obrigatório ter uma Safra" mesmo com safra válida.
+        // dcAbrirNovoInterno seleciona e TRAVA o tipo em Colheita (dcTravarTipoColheita) — por esta
+        // página só se lança Colheita; o servidor também recusa outro tipo (origem: "colheita").
+        $.when(dcFuncPromise, dcTalhaoPromise, dcDespPromise, dcSafraPromise, dcTiposPromise).always(function () {
+            dcAbrirNovoInterno();
+        });
+    }
 });
 
 /******************************************************************************************************/
 /* DIÁRIO DE CAMPO — dentro do Perfil da Área (DetalheAreaProducao.jsp)                               */
 /******************************************************************************************************/
-var dcAreaId = null, dcCacheFunc = [], dcCacheIns = [], dcCacheMaq = [], dcCacheTalhao = [], dcCacheTipos = [], dcCulturaMap = {};
-var dcOptTalhao = '', dcOptTipo = '', dcOptFunc = '';
+var dcAreaId = null, dcCacheFunc = [], dcCacheIns = [], dcCacheMaq = [], dcCacheTalhao = [], dcCacheTipos = [], dcCacheDesp = [], dcCulturaMap = {};
+var dcOptTalhao = '', dcOptTipo = '', dcOptFunc = '', dcOptDesp = '';
 var dcSafraResolvida = false, dcTemSafra = false;
+var dcFuncPromise = null, dcTalhaoPromise = null, dcDespPromise = null, dcSafraPromise = null, dcTiposPromise = null;
+var dcVeioDaColheita = false;   // aberto pela página Colheita (?abrirColheita=1)
+var dcOptFuncSemData = '';      // funcionários sem filtro de data/ponto (responsável do agendamento)
+var dcOptFuncExec = '';         // funcionários com presença na data da "Registrar Nova Execução" (#exData)
+var dcPrecoCaixaRef = 0, dcPrecoCaixaChave = '';   // preço da caixa (Despesas/Custos) do alimento+área atuais
 
 function dcMoney(v) { return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+/** Escapa texto vindo do banco antes de montar HTML (seção Diário). */
+function dcHtml(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 function dcBadgeStatus(s) {
     var map = { PLANEJADA: 'bg-secondary', EM_ANDAMENTO: 'bg-info text-dark', CONCLUIDA: 'bg-success', CANCELADA: 'bg-danger' };
     var rot = { PLANEJADA: 'Planejado', EM_ANDAMENTO: 'Execução', CONCLUIDA: 'Concluído', CANCELADA: 'Cancelado' };
@@ -3963,21 +4402,23 @@ function dcAtualizarResponsavel() {
 /** Recarrega a lista de funcionários conforme a data (só vínculos ativos na data) e atualiza os selects. */
 function dcRecarregarFuncsPorData() {
     var data = $('#dcData').val();
-    var url = CTX + '/ControllerDiarioCampo?funcionarios=1' + (data ? '&data=' + data : '');
+    var url = AGRO_CTX + '/ControllerDiarioCampo?funcionarios=1' + (data ? '&data=' + data : '');
     $.getJSON(url, function (fs) {
-        dcCacheFunc = fs; dcOptFunc = '<option value="">Selecione</option>';
-        fs.forEach(function (f) { dcOptFunc += '<option value="' + f.idPessoa + '" data-tipo="' + f.tipo + '" data-ref="' + (f.custoRef || 0) + '">' + f.nome + ' (' + f.tipo + ')</option>'; });
-        // Reaplica nas linhas existentes. Preserva a pessoa já escolhida mesmo que ela não esteja
-        // na lista filtrada da data (ex.: edição), acrescentando a opção original de volta.
+        dcCacheFunc = fs; dcOptFunc = dcMontarOptFunc(fs);
+        // Reaplica nas linhas existentes. Somente leitura (edição): preserva a pessoa já gravada mesmo
+        // fora da lista da data. Linha nova: quem saiu da lista (sem presença no ponto na nova data)
+        // é desmarcado — o servidor recusaria.
         $('#dcFuncBody tr').each(function () {
-            var $sel = $(this).find('.dc-fpessoa'); var v = $sel.val();
+            var $sel = $(this).find('.dc-fpessoa'); var v = $sel.find('option:selected').attr('value');
             var optAntigo = v ? $sel.find('option[value="' + v + '"]').prop('outerHTML') : '';
             $sel.html(dcOptFunc);
             if (v) {
-                if (!$sel.find('option[value="' + v + '"]').length && optAntigo) $sel.append(optAntigo);
+                if (!$sel.find('option[value="' + v + '"]').length && optAntigo && !dcFuncEditavel) $sel.append(optAntigo);
                 $sel.val(v);
+                if (!$sel.val()) { $sel.val(''); $(this).find('.dc-ftipo').val(''); }
             }
         });
+        dcFiltrarFuncsAtividade();
         dcAtualizarResponsavel();
         dcRecalcPreview();
     });
@@ -3992,37 +4433,214 @@ function dcCategoriaPorTipo() {
     return null;   // demais: todos os insumos
 }
 
+/** O tipo de atividade selecionado é "Colheita"? Mesmo padrão de dcCategoriaPorTipo (busca por nome no cache). */
+function dcEhColheita() {
+    var idt = parseInt($('#dcTipo').val()) || 0;
+    var t = dcCacheTipos.filter(function (x) { return x.idTipo === idt; })[0];
+    var nome = (t ? t.nome : '').toLowerCase();
+    return nome.indexOf('colh') > -1;
+}
+
+/** O tipo de atividade selecionado é "Processamento" (V29 — embalagem da colheita)? */
+function dcEhProcessamento() {
+    var idt = parseInt($('#dcTipo').val()) || 0;
+    var t = dcCacheTipos.filter(function (x) { return x.idTipo === idt; })[0];
+    return (t ? t.nome : '').toLowerCase().indexOf('processa') > -1;
+}
+
+/** Atividades com regime por caixa (Sistema x Produção): Colheita e Processamento. */
+function dcEhAtividadeCaixa() { return dcEhColheita() || dcEhProcessamento(); }
+
+/**
+ * Funcionário de Produção só é pago por caixa: na Colheita entra todo mundo menos o Embalador; no
+ * Processamento, todo mundo menos o Colhedor; nas demais atividades, nenhum de Produção. Demais
+ * tipos (CLT/Diarista/Empreita) sempre. Mesma regra do servidor (ControllerDiarioCampo#validarRegimeCaixa).
+ */
+function dcFuncApto(tipo, cargo) {
+    if (tipo !== 'PRODUCAO') return true;
+    var c = String(cargo || '').toLowerCase();
+    if (dcEhColheita()) return c !== 'embalador';
+    if (dcEhProcessamento()) return c !== 'colhedor';
+    return false;
+}
+
+/** Monta as options do select de funcionários (data-tipo/ref/refextra/cargo). */
+function dcMontarOptFunc(fs) {
+    var opt = '<option value="">Selecione</option>';
+    fs.forEach(function (f) {
+        var rot = f.tipo === 'PRODUCAO' ? 'Produção' + (f.cargo ? ' – ' + f.cargo : '') : f.tipo;
+        opt += '<option value="' + f.idPessoa + '" data-tipo="' + f.tipo + '" data-ref="' + (f.custoRef || 0) + '" data-refextra="' + (f.custoRefExtra || 0) +
+            '" data-cargo="' + dcHtml(f.cargo || '') + '">' + dcHtml(f.nome) + ' (' + dcHtml(rot) + ')</option>';
+    });
+    return opt;
+}
+
+/**
+ * Pessoas já escolhidas em OUTRAS linhas do mesmo bloco — no bloco de nova execução, também as
+ * já gravadas no diário na data da execução (linhas históricas com data-exec = #exData).
+ */
+function dcPessoasUsadas($sel) {
+    var ehEx = $sel.hasClass('ex-fpessoa'), usados = {};
+    (ehEx ? $('#exFuncBody .ex-fpessoa') : $('#dcFuncBody .dc-fpessoa')).not($sel).each(function () {
+        var v = $(this).find('option:selected').attr('value'); if (v) usados[v] = true;
+    });
+    if (ehEx) {
+        $('#dcFuncBody tr[data-exec="' + ($('#exData').val() || '') + '"] .dc-fpessoa').each(function () {
+            var v = $(this).find('option:selected').attr('value'); if (v) usados[v] = true;
+        });
+    }
+    return usados;
+}
+
+/**
+ * Esconde, nos selects editáveis de funcionário, quem não pode ser lançado na atividade atual
+ * (dcFuncApto) e quem já está em outra linha (04/11: a mesma pessoa uma vez por dia na atividade),
+ * e limpa a linha que tinha escolhido alguém que deixou de ser apto. Uma duplicata que já está
+ * escolhida não é apagada: dcSalvar/dcSalvarExecucao avisam (dcAvisoDuplicados).
+ */
+function dcFiltrarFuncsAtividade() {
+    $('#dcFuncBody .dc-fpessoa:not([disabled]), #exFuncBody .ex-fpessoa').each(function () {
+        var $sel = $(this), usados = dcPessoasUsadas($sel), atual = $sel.find('option:selected').attr('value');
+        $sel.find('option[value!=""]').each(function () {
+            var v = $(this).attr('value');
+            var apto = dcFuncApto($(this).attr('data-tipo'), $(this).attr('data-cargo'));
+            var bloqueado = !apto || (usados[v] && v !== atual);
+            $(this).prop('hidden', bloqueado).prop('disabled', bloqueado);
+        });
+        // .val() devolve null quando a opção selecionada está desabilitada — checa pela própria opção.
+        var $opt = $sel.find('option:selected');
+        if ($opt.attr('value') && $opt.prop('disabled')) {
+            $sel.val('');
+            $sel.closest('tr').find('.dc-ftipo,.ex-ftipo').val('');
+        }
+    });
+}
+
+/**
+ * Nomes das pessoas repetidas entre os selects dados (e, se informado, as já gravadas no dia);
+ * vazio se não houver duplicata. Mesma regra do servidor (ControllerDiarioCampo#validarMaoDeObra).
+ */
+function dcAvisoDuplicados($sels, $jaGravados) {
+    var cont = {}, nomes = {};
+    $sels.add($jaGravados || $()).each(function () {
+        var $o = $(this).find('option:selected'), v = $o.attr('value'); if (!v) return;
+        cont[v] = (cont[v] || 0) + 1; nomes[v] = $o.text().replace(/\s*\(.*\)\s*$/, '');
+    });
+    var dup = Object.keys(cont).filter(function (k) { return cont[k] > 1; }).map(function (k) { return nomes[k]; });
+    return dup.length ? dup.join(', ') + (dup.length === 1 ? ' aparece' : ' aparecem') +
+        ' mais de uma vez nesta atividade no mesmo dia. Cada funcionário só pode ser lançado uma vez por dia — remova a linha repetida.' : '';
+}
+
+/** Funcionários com presença na data da nova execução (#exData) — a lista depende do ponto daquele dia. */
+function dcRecarregarFuncsExec() {
+    var data = $('#exData').val();
+    if (!data) return;
+    $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?funcionarios=1&data=' + data, function (fs) {
+        dcOptFuncExec = dcMontarOptFunc(fs);
+        $('#exFuncBody .ex-fpessoa').each(function () {
+            var v = $(this).find('option:selected').attr('value');
+            $(this).html(dcOptFuncExec);
+            if (v) $(this).val(v);
+            if (!$(this).val()) { $(this).val(''); $(this).closest('tr').find('.ex-ftipo').val(''); }
+        });
+        dcAtualizarVisibilidadeColheita();
+    });
+}
+
+/**
+ * Trava o tipo de atividade em Colheita (cadastro aberto pela página Colheita, ?abrirColheita=1):
+ * select desabilitado e sem o "+" de novo tipo. travar=false devolve ao normal (ex.: editar).
+ */
+function dcTravarTipoColheita(travar) {
+    if (travar) {
+        var t = dcCacheTipos.filter(function (x) { return x.nome.toLowerCase().indexOf('colh') > -1; })[0];
+        if (t) $('#dcTipo').val(String(t.idTipo)).trigger('change');
+    }
+    $('#dcTipo').prop('disabled', !!travar);
+    $('#btnAddTipo').toggleClass('d-none', !!travar);
+}
+
+/**
+ * Colheita concluída pela página do Diário (salvar como Concluído ou Finalizar): pergunta se vai
+ * para Colheita e Estoque. Sim → colheitaestoque.jsp; Não → fica aqui com a lista atualizada.
+ * Não é chamado no fluxo aberto pela página Colheita (que já volta sozinho para lá).
+ */
+function dcPerguntarIrColheita() {
+    var $m = $('#modalIrColheita');
+    if (!$m.length) {
+        $m = $('<div class="modal fade" id="modalIrColheita" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><div class="modal-content">' +
+            '<div class="modal-header"><h5 class="modal-title"><i class="fas fa-circle-check me-2 text-success"></i>Colheita concluída</h5>' +
+            '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>' +
+            '<div class="modal-body">Colheita concluída. Ir para Colheita e Estoque?</div>' +
+            '<div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" id="btnIrColheitaNao">Não, ficar aqui</button>' +
+            '<a class="btn btn-success" id="btnIrColheitaSim" href="' + AGRO_CTX + '/view/admin/colheitaestoque.jsp">Sim, ir para Colheita e Estoque</a></div>' +
+            '</div></div></div>').appendTo('body');
+    }
+    $m.modal('show');
+}
+
+/**
+ * Mostra/esconde as colunas de regime (Regime | Preço | Caixas) nas tabelas de Funcionários
+ * (principal e "Registrar Nova Execução") conforme o tipo de atividade selecionado — regime só
+ * faz sentido na Colheita e no Processamento. Recalcula a prévia de custo em seguida, pois trocar
+ * de tipo muda como cada linha existente deve ser exibida (horas x caixas).
+ */
+function dcAtualizarVisibilidadeColheita() {
+    var colheita = dcEhAtividadeCaixa();
+    $('.dc-col-regime').toggleClass('d-none', !colheita);
+    $('.dc-col-padrao').toggleClass('d-none', colheita);
+    dcFiltrarFuncsAtividade();
+    if (!colheita) {
+        // Fora da Colheita o regime não existe: reseta para Sistema para não deixar uma linha
+        // "presa" em Produção (caixa) de quando o tipo de atividade era Colheita há pouco — o
+        // servidor também nunca confiaria nesse valor fora da Colheita, mas aqui evita a UI
+        // mostrar Horas=0/valor calculado por caixa de forma incoerente com a atividade atual.
+        $('#dcFuncBody .dc-fregime, #exFuncBody .ex-fregime').val('REGIME_SISTEMA');
+    }
+    $('#dcFuncBody tr').each(function () { dcAtualizarCampoHoras($(this), dcFuncEditavel); });
+    $('#exFuncBody tr').each(function () { dcAtualizarCampoHorasExec($(this)); });
+    dcRecalcPreview();
+    dcExecRecalcPreview();
+}
+
 function dcInit(areaId) {
     dcAreaId = areaId;
     $('#dcData').val(new Date().toISOString().slice(0, 10));
 
-    $.getJSON(CTX + '/ControllerAreaProducao?quadras=' + areaId, function (qs) {
+    dcTalhaoPromise = $.getJSON(AGRO_CTX + '/ControllerAreaProducao?quadras=' + areaId, function (qs) {
         dcCacheTalhao = qs; dcOptTalhao = '';
         qs.forEach(function (q) { dcOptTalhao += '<option value="' + q.idQuadra + '">' + q.nomeQuadra + '</option>'; });
         $('#dcTalhao').html(dcOptTalhao || '<option value="">(sem talhões)</option>');
     });
-    $.getJSON(CTX + '/ControllerAreaProducao?alimentos=1', function (as) {
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao?alimentos=1', function (as) {
         dcCulturaMap = {}; as.forEach(function (a) { dcCulturaMap[a.id] = a.nome; });
     });
     dcCarregarTipos();
-    $.getJSON(CTX + '/ControllerDiarioCampo?funcionarios=1', function (fs) {
-        dcCacheFunc = fs; dcOptFunc = '<option value="">Selecione</option>';
-        fs.forEach(function (f) { dcOptFunc += '<option value="' + f.idPessoa + '" data-tipo="' + f.tipo + '" data-ref="' + (f.custoRef || 0) + '">' + f.nome + ' (' + f.tipo + ')</option>'; });
+    dcFuncPromise = $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?funcionarios=1', function (fs) {
+        dcCacheFunc = fs; dcOptFunc = dcMontarOptFunc(fs); dcOptFuncSemData = dcOptFunc;
         $('#dcResponsavel').html(dcOptFunc);
     });
-    $.getJSON(CTX + '/ControllerInsumo', function (is) { dcCacheIns = is.filter(function (i) { return i.situacao; }); });
-    $.getJSON(CTX + '/ControllerMaquina?ativas=true', function (ms) { dcCacheMaq = ms; });
+    dcDespPromise = $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?despesascatalogo=1', function (ds) {
+        dcCacheDesp = ds; dcOptDesp = '<option value="">Selecione</option>';
+        ds.forEach(function (x) { dcOptDesp += '<option value="' + x.idDespesaCusto + '" data-classificacao="' + x.classificacao + '" data-ref="' + (x.valorRef || 0) + '">' + x.nome + '</option>'; });
+    });
+    $.getJSON(AGRO_CTX + '/ControllerInsumo', function (is) { dcCacheIns = is.filter(function (i) { return i.situacao; }); });
+    $.getJSON(AGRO_CTX + '/ControllerMaquina?ativas=true', function (ms) { dcCacheMaq = ms; });
     // Existe ao menos uma safra? (pré-requisito para lançar atividades)
-    $.getJSON(CTX + '/ControllerSafra', function (ls) { dcTemSafra = Array.isArray(ls) && ls.length > 0; });
+    dcSafraPromise = $.getJSON(AGRO_CTX + '/ControllerSafra', function (ls) { dcTemSafra = Array.isArray(ls) && ls.length > 0; });
 
     dcCarregarLista();
     autoRefreshTabela('diario', dcCarregarLista, 15000);
 
     $('#dcFiltroStatus').off('change').on('change', dcCarregarLista);
     $('#btnNovoDiario').off('click').on('click', dcAbrirNovo);
+    $('#btnAgendarDiario').off('click').on('click', dcAbrirAgendar);
+    $('#btnSalvarAgendar').off('click').on('click', dcSalvarAgendar);
     $('#btnAddFunc').off('click').on('click', function () { dcAddFuncRow(); });
     $('#btnAddMaq').off('click').on('click', function () { dcAddMaqRow(); });
-    $('#btnAddIns').off('click').on('click', function () { dcAddInsRow(); });
+    $('#btnAddInsDef').off('click').on('click', function () { dcAddInsRowDef(); });
+    $('#btnAddInsAdu').off('click').on('click', function () { dcAddInsRowAdu(); });
+    $('#btnAddDesp').off('click').on('click', function () { dcAddDespRow(); });
     $('#btnAddTipo').off('click').on('click', dcAddTipo);
     $('#btnSalvarDiario').off('click').on('click', dcSalvar);
 
@@ -4030,30 +4648,95 @@ function dcInit(areaId) {
     $('#dcTalhao').off('change.dc').on('change.dc', dcAplicarCulturaDoTalhao);
     // Data -> resolve a safra (talhão + data) e recarrega os funcionários ativos na data
     $('#dcData').off('change.dc').on('change.dc', function () { dcResolverSafra(); dcRecarregarFuncsPorData(); });
-    // Tipo de atividade -> filtra insumos (Adubação=adubo, Pulverização=defensivo)
-    $('#dcTipo').off('change.dc').on('change.dc', dcRefiltrarInsumos);
+    // Tipo de atividade -> mostra só a seção de Insumos correspondente (Adubação=Adubo,
+    // Pulverização=Defensivo, demais=as duas) e mostra/esconde a coluna Regime (só existe na Colheita)
+    $('#dcTipo').off('change.dc').on('change.dc', function () { dcAtualizarVisibilidadeInsumos(); dcAtualizarVisibilidadeColheita(); dcBuscarPrecoCaixa(); });
+    // Preço/caixa digitado pelo usuário deixa de seguir a sugestão (Despesas/Custos ou cadastro).
+    $('#modalNovoDiario').off('input.dcpc', '.dc-fprecocaixa,.ex-fprecocaixa').on('input.dcpc', '.dc-fprecocaixa,.ex-fprecocaixa', function () { $(this).attr('data-auto', '0'); });
 
     // recálculo do custo estimado ao vivo
     var body = '#modalNovoDiario';
-    $(body).off('input.dc change.dc', '.dc-fpessoa,.dc-fhoras,.dc-fvalor,.dc-mmaq,.dc-muso,.dc-ipro,.dc-iqtd')
-        .on('input.dc change.dc', '.dc-fpessoa,.dc-fhoras,.dc-fvalor,.dc-mmaq,.dc-muso,.dc-ipro,.dc-iqtd', dcRecalcPreview);
+    $(body).off('input.dc change.dc', '.dc-fpessoa,.dc-fhoras,.dc-fvalor,.dc-fcaixas,.dc-fprecocaixa,.dc-mmaq,.dc-muso,.dc-ipro,.dc-idosepu,.dc-idosetotal,.dc-iforma,.dc-iqtdinf,.dc-iplantas')
+        .on('input.dc change.dc', '.dc-fpessoa,.dc-fhoras,.dc-fvalor,.dc-fcaixas,.dc-fprecocaixa,.dc-mmaq,.dc-muso,.dc-ipro,.dc-idosepu,.dc-idosetotal,.dc-iforma,.dc-iqtdinf,.dc-iplantas', dcRecalcPreview);
+    // Plantas digitadas pelo usuário deixam de seguir o talhão.
+    $(body).off('input.dcpl', '.dc-iplantas').on('input.dcpl', '.dc-iplantas', function () { $(this).attr('data-auto', '0'); });
     $('#dcFuncBody').off('change.dc', '.dc-fpessoa').on('change.dc', '.dc-fpessoa', function () {
         var opt = $(this).find(':selected');
-        $(this).closest('tr').find('.dc-ftipo').val(opt.data('tipo') || '');
+        var $tr = $(this).closest('tr');
+        $tr.find('.dc-ftipo').val(opt.data('tipo') || '');
+        dcAtualizarCampoHoras($tr, dcFuncEditavel);
         dcAtualizarResponsavel();   // responsável só entre os funcionários adicionados
+        dcFiltrarFuncsAtividade();  // quem já está numa linha some das outras
+    });
+    $('#dcFuncBody').off('change.dc', '.dc-fregime').on('change.dc', '.dc-fregime', function () {
+        dcAtualizarCampoHoras($(this).closest('tr'), dcFuncEditavel);
+        dcRecalcPreview();
     });
     $('#dcMaqBody').off('change.dc', '.dc-mmaq').on('change.dc', '.dc-mmaq', function () { dcAtualizarLinhaMaquina($(this).closest('tr')); });
     $('#dcMaqBody').off('input.dc', '.dc-muso').on('input.dc', '.dc-muso', function () { dcAtualizarLinhaMaquina($(this).closest('tr')); });
+    $('#dcDespBody').off('change.dcd', '.dc-ditem').on('change.dcd', '.dc-ditem', function () {
+        dcAplicarDespesaSelecionada($(this).closest('tr'), 'dc'); dcRecalcPreview();
+    });
+    $('#dcDespBody').off('input.dcd', '.dc-dqtd,.dc-dvalor').on('input.dcd', '.dc-dqtd,.dc-dvalor', function () {
+        dcRecalcLinhaDespesa($(this).closest('tr'), 'dc'); dcRecalcPreview();
+    });
     $('#modalNovoDiario').off('click.dc', '.dc-rm').on('click.dc', '.dc-rm', function () {
         var eraFunc = $(this).closest('#dcFuncBody').length > 0;
         $(this).closest('tr').remove();
-        if (eraFunc) dcAtualizarResponsavel();
+        if (eraFunc) { dcAtualizarResponsavel(); dcFiltrarFuncsAtividade(); }
         dcRecalcPreview();
+    });
+    // Remove um lançamento JÁ SALVO (funcionário/despesa de uma execução anterior) — diferente do
+    // .dc-rm acima, que só tira uma linha ainda não salva do formulário: aqui é preciso apagar de
+    // verdade no banco e recalcular o custo, por isso vai ao servidor em vez de só manipular o DOM.
+    $('#modalNovoDiario').off('click.dcrmhist', '.dc-rm-hist').on('click.dcrmhist', '.dc-rm-hist', function () {
+        var tipo = $(this).data('tipo'), idLinha = $(this).data('id');
+        var iddiario = parseInt($('#dcId').val()) || 0;
+        if (!iddiario || !idLinha) return;
+        if (!confirm('Remover este lançamento? O custo do diário será recalculado.')) return;
+        var acao = tipo === 'funcionario' ? 'removerfuncionario' : 'removerdespesa';
+        $.ajax({
+            url: AGRO_CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json; charset=utf-8',
+            data: JSON.stringify({ acao: acao, iddiario: iddiario, id: idLinha }),
+            success: function (res) {
+                if (res.ok) { mostrarAlerta(res.msg, 'success', '#alertPerfil'); dcCarregarLista(); dcEditar(iddiario); }
+                else { $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(res.msg); }
+            },
+            error: function (xhr) { var m = 'Erro ao remover lançamento.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(m); }
+        });
+    });
+
+    // Bloco "Registrar Nova Execução" (diário EM_ANDAMENTO, múltiplos dias/equipes)
+    $('#btnAddExecFunc').off('click').on('click', function () { dcAddExecFuncRow(); });
+    $('#btnSalvarExecucao').off('click').on('click', dcSalvarExecucao);
+    $('#dcBlocoExecucao').off('input.ex change.ex', '.ex-fpessoa,.ex-fhoras,.ex-fcaixas,.ex-fprecocaixa')
+        .on('input.ex change.ex', '.ex-fpessoa,.ex-fhoras,.ex-fcaixas,.ex-fprecocaixa', dcExecRecalcPreview);
+    $('#exFuncBody').off('change.ex', '.ex-fpessoa').on('change.ex', '.ex-fpessoa', function () {
+        var $tr = $(this).closest('tr');
+        var tipo = $(this).find(':selected').data('tipo') || '';
+        $tr.find('.ex-ftipo').val(tipo);
+        dcAtualizarCampoHorasExec($tr);
+        dcFiltrarFuncsAtividade();  // quem já está numa linha some das outras
+        dcExecRecalcPreview();
+    });
+    // A lista da nova execução depende do ponto na data dela (não na data do diário).
+    $('#exData').off('change.ex').on('change.ex', dcRecarregarFuncsExec);
+    $('#exFuncBody').off('change.ex', '.ex-fregime').on('change.ex', '.ex-fregime', function () {
+        dcAtualizarCampoHorasExec($(this).closest('tr'));
+        dcExecRecalcPreview();
+    });
+    $('#dcBlocoExecucao').off('click.ex', '.ex-rm').on('click.ex', '.ex-rm', function () { $(this).closest('tr').remove(); dcFiltrarFuncsAtividade(); });
+    $('#btnAddExecDesp').off('click').on('click', function () { dcAddExecDespRow(); });
+    $('#exDespBody').off('change.exd', '.ex-ditem').on('change.exd', '.ex-ditem', function () {
+        dcAplicarDespesaSelecionada($(this).closest('tr'), 'ex');
+    });
+    $('#exDespBody').off('input.exd', '.ex-dqtd,.ex-dvalor').on('input.exd', '.ex-dqtd,.ex-dvalor', function () {
+        dcRecalcLinhaDespesa($(this).closest('tr'), 'ex');
     });
 }
 
 function dcCarregarTipos() {
-    $.getJSON(CTX + '/ControllerDiarioCampo?tiposatividade=1', function (ts) {
+    dcTiposPromise = $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?tiposatividade=1', function (ts) {
         dcCacheTipos = ts; dcOptTipo = '';
         ts.forEach(function (t) { dcOptTipo += '<option value="' + t.idTipo + '">' + t.nome + '</option>'; });
         $('#dcTipo').html(dcOptTipo);
@@ -4071,7 +4754,9 @@ function dcAplicarCulturaDoTalhao() {
         $('#dcCultura').val('');
         $('#dcCulturaNome').val(q ? '(talhão sem cultura cadastrada)' : '');
     }
+    dcAtualizarPlantasAdubo();
     dcResolverSafra();
+    dcBuscarPrecoCaixa();   // preço da caixa é por alimento do talhão + área
 }
 
 /** Resolve e exibe a safra do talhão na data (trava/vínculo — validado no backend). */
@@ -4080,7 +4765,7 @@ function dcResolverSafra() {
     var data = $('#dcData').val();
     dcSafraResolvida = false;
     if (!idq || !data) { $('#dcSafraNome').text('—'); return; }
-    $.getJSON(CTX + '/ControllerSafra?resolver=' + idq + '&data=' + data, function (r) {
+    $.getJSON(AGRO_CTX + '/ControllerSafra?resolver=' + idq + '&data=' + data, function (r) {
         if (r && r.idSafra) {
             // Safra válida só se NÃO estiver finalizada (finalizada bloqueia lançamento).
             dcSafraResolvida = (r.status !== 'FINALIZADA');
@@ -4092,47 +4777,60 @@ function dcResolverSafra() {
     });
 }
 
-function dcInsumoOpts() {
-    var cat = dcCategoriaPorTipo();
+/** Options do select de insumo, restritas a uma categoria fixa (DEFENSIVO ou ADUBO) — cada uma
+ * das duas tabelas de Insumos só lista a sua categoria, então não depende mais do tipo de atividade. */
+function dcInsumoOptsCategoria(cat) {
     var opt = '<option value="">Selecione</option>';
-    dcCacheIns.filter(function (i) { return !cat || i.categoria === cat; })
-        .forEach(function (i) { opt += '<option value="' + i.idInsumo + '" data-preco="' + (i.precoMedio || 0) + '">' + i.nome + ' (' + i.unidade + ')</option>'; });
+    dcCacheIns.filter(function (i) { return i.categoria === cat; })
+        .forEach(function (i) { opt += '<option value="' + i.idInsumo + '" data-preco="' + (i.precoMedio || 0) + '" data-unidade="' + (i.unidade || '') +
+            '" data-embalagem="' + (i.pesoEmbalagem || '') + '">' + i.nome + ' (' + i.unidade + ')</option>'; });
     return opt;
 }
-function dcRefiltrarInsumos() {
-    $('#dcInsBody tr').each(function () {
-        var sel = $(this).find('.dc-ipro'); var atual = sel.val();
-        sel.html(dcInsumoOpts()); sel.val(atual);
-    });
-    dcRecalcPreview();
+
+/**
+ * Mostra só a seção de Insumos (Defensivo/Adubo) correspondente ao tipo de atividade escolhido —
+ * Adubação só precisa de Adubo, Pulverização só de Defensivo; nos demais tipos não há restrição,
+ * então mostra as duas. Linhas já lançadas numa seção que fica escondida continuam no formulário
+ * e são enviadas normalmente ao salvar — só a exibição muda.
+ */
+function dcAtualizarVisibilidadeInsumos() {
+    var cat = dcCategoriaPorTipo();
+    $('#dcInsDefHeader,#dcInsDefAjuda,#dcInsDefTableWrap').toggleClass('d-none', cat === 'ADUBO');
+    $('#dcInsAduHeader,#dcInsAduAjuda,#dcInsAduTableWrap').toggleClass('d-none', cat === 'DEFENSIVO');
 }
 
 function dcCarregarLista() {
     var st = $('#dcFiltroStatus').val();
-    var url = CTX + '/ControllerDiarioCampo?area=' + dcAreaId + (st ? '&status=' + st : '');
+    var url = AGRO_CTX + '/ControllerDiarioCampo?area=' + dcAreaId + (st ? '&status=' + st : '');
     $.getJSON(url, function (lista) {
         var $b = $('#dcTabelaBody').empty();
-        var pend = 0, concl = 0, custo = 0, planej = 0;
+        var pend = 0, concl = 0, custo = 0, planejadas = [];
         if (!lista.length) $b.append('<tr><td colspan="8" class="text-center text-muted py-3">Nenhum diário nesta área.</td></tr>');
         lista.forEach(function (d) {
             if (d.status === 'CONCLUIDA') { concl++; custo += Number(d.custoTotal || 0); }
             else if (d.status === 'PLANEJADA' || d.status === 'EM_ANDAMENTO') pend++;
-            if (d.status === 'PLANEJADA') planej++;
+            if (d.status === 'PLANEJADA') planejadas.push(d);
             var acoes = '<button class="btn btn-sm btn-outline-dark" title="Ver" onclick="dcVerDetalhe(' + d.idDiario + ')"><i class="fas fa-eye"></i></button>';
-            if (d.status !== 'CONCLUIDA') acoes += ' <button class="btn btn-sm btn-outline-primary" title="Editar" onclick="dcEditar(' + d.idDiario + ')"><i class="fas fa-pen-to-square"></i></button>';
-            $b.append('<tr><td>' + (d.numeroDiario || '') + '</td><td>' + (d.data || '') + '</td><td>' + (d.quadraNome || '—') +
+            if (d.status === 'PLANEJADA') acoes += ' <button class="btn btn-sm btn-outline-success" title="Iniciar execução" onclick="dcIniciarExecucao(' + d.idDiario + ')"><i class="fas fa-play"></i></button>';
+            else if (d.status !== 'CONCLUIDA') acoes += ' <button class="btn btn-sm btn-outline-primary" title="Editar" onclick="dcEditar(' + d.idDiario + ')"><i class="fas fa-pen-to-square"></i></button>';
+            $b.append('<tr><td>' + (d.numeroDiario || '') + '</td><td>' + formatarData(d.data) + '</td><td>' + (d.quadraNome || '—') +
                 '</td><td>' + (d.culturaNome || '—') + '</td><td>' + (d.tipoAtividadeNome || '—') + '</td><td>' + dcBadgeStatus(d.status) +
                 '</td><td class="text-end">' + dcMoney(d.custoTotal) + '</td><td class="text-end">' + acoes + '</td></tr>');
         });
         $('#dcCardAtividades').text(lista.length); $('#dcCardPendentes').text(pend);
         $('#dcCardConcluidas').text(concl); $('#dcCardCusto').text(dcMoney(custo));
-        // Notificação de atividades planejadas (agendamentos aguardando execução)
-        var $notif = $('#dcNotifPlanejadas');
-        if (planej > 0) {
-            $notif.removeClass('d-none').html('<i class="fas fa-calendar-check me-2"></i>' +
-                '<strong>' + planej + '</strong> atividade(s) <strong>planejada(s)</strong> (agendamento) aguardando execução nesta área.');
+        // Ícone de notificação de atividades planejadas (agendamentos aguardando execução)
+        var $badge = $('#dcBadgeAlertas'), $lista = $('#dcListaAlertas').empty();
+        if (planejadas.length > 0) {
+            $badge.removeClass('d-none').text(planejadas.length);
+            planejadas.forEach(function (d) {
+                $lista.append('<li><a class="dropdown-item small" href="#" onclick="dcVerDetalhe(' + d.idDiario + ');return false;">' +
+                    '<i class="fas fa-calendar-check me-1 text-warning"></i>' + (d.tipoAtividadeNome || 'Atividade') +
+                    ' — ' + (d.quadraNome || '') + ' <span class="text-muted">(' + formatarData(d.dataPrevista || d.data) + ')</span></a></li>');
+            });
         } else {
-            $notif.addClass('d-none').empty();
+            $badge.addClass('d-none').text('0');
+            $lista.append('<li class="text-muted small px-2">Nenhuma atividade planejada.</li>');
         }
     });
 }
@@ -4141,15 +4839,30 @@ function dcResetForm() {
     $('#alertDiario').addClass('d-none').text('');
     $('#dcTalhao').html(dcOptTalhao);
     $('#dcResponsavel').html('<option value="">Selecione</option>'); $('#dcTipo').html(dcOptTipo);
-    $('#dcStatusSel').val('PLANEJADA');
+    $('#dcStatusSel').val('EM_ANDAMENTO');
     $('#dcId,#dcStatus,#dcNumero,#dcCultura,#dcCulturaNome').val('');
-    $('#dcDescricao,#dcObs,#dcDataPrev,#dcHoraIni,#dcHoraFim').val('');
+    $('#dcDescricao,#dcObs').val('');
     $('#dcData').val(new Date().toISOString().slice(0, 10));
-    $('#dcFuncBody,#dcMaqBody,#dcInsBody').empty();
+    $('#dcFuncBody,#dcMaqBody,#dcInsDefBody,#dcInsAduBody,#dcDespBody,#exFuncBody,#exDespBody').empty();
     $('#dcTotalPreview').text(dcMoney(0));
     dcSafraResolvida = false;
+    dcFuncEditavel = true;
+    dcDespEditavel = true;
+    $('#btnAddFunc,#btnAddDesp,#dcFuncHeader,#dcFuncTableWrap,#dcDespHeader,#dcDespTableWrap').removeClass('d-none');
+    $('#dcFuncSoNaExecucao,#dcDespSoNaExecucao,#dcBlocoExecucao').addClass('d-none');
+    dcAtualizarVisibilidadeInsumos();
 }
 function dcAbrirNovo() {
+    // Aguarda os carregamentos iniciais (funcionários/talhões/despesas) antes de checar pré-requisitos,
+    // evitando falso alerta de "sem funcionário" quando o usuário clica antes do fetch terminar.
+    var $btn = $('#btnNovoDiario').prop('disabled', true);
+    $.when(dcFuncPromise, dcTalhaoPromise, dcDespPromise, dcSafraPromise, dcTiposPromise).always(function () {
+        $btn.prop('disabled', false);
+        dcAbrirNovoInterno();
+    });
+}
+
+function dcAbrirNovoInterno() {
     // Pré-requisitos: a área precisa de talhões, funcionários e uma safra cadastrada.
     if (!dcCacheTalhao.length) {
         preReqAlerta('#alertPerfil', 'Esta área não tem <strong>talhões</strong> cadastrados. Cadastre um talhão antes de lançar atividades.',
@@ -4168,30 +4881,247 @@ function dcAbrirNovo() {
     }
     dcResetForm();
     $('#dcModalTitulo').text('Novo Diário de Campo');
+    dcTravarTipoColheita(dcVeioDaColheita);   // pela página Colheita, só Colheita
     dcAddFuncRow();
     dcRecarregarFuncsPorData();    // funcionários ativos na data de hoje
     dcAplicarCulturaDoTalhao();    // preenche a cultura do talhão pré-selecionado + resolve safra
     $('#modalNovoDiario').modal('show');
 }
 
+/* ===================== AGENDAMENTO (modal enxuto, sem funcionários/máquinas/insumos) ===================== */
+
+function dcAbrirAgendar() {
+    var $btn = $('#btnAgendarDiario').prop('disabled', true);
+    $.when(dcFuncPromise, dcTalhaoPromise, dcDespPromise).always(function () {
+        $btn.prop('disabled', false);
+        if (!dcCacheTalhao.length) {
+            preReqAlerta('#alertPerfil', 'Esta área não tem <strong>talhões</strong> cadastrados. Cadastre um talhão antes de agendar atividades.',
+                CTX + '/view/admin/AtualizarAreaProducao.jsp?id=' + dcAreaId, 'Adicionar Talhão');
+            return;
+        }
+        if (!dcCacheFunc.length) {
+            preReqAlerta('#alertPerfil', 'Para agendar uma atividade é preciso ter ao menos um <strong>Funcionário</strong> cadastrado (responsável).',
+                CTX + '/view/admin/ColaboCadastro.jsp', 'Cadastrar Funcionário');
+            return;
+        }
+        $('#alertAgendar').addClass('d-none').text('');
+        $('#agTalhao').html(dcOptTalhao);
+        $('#agTipo').html(dcOptTipo);
+        // Pela página Colheita, só Colheita (também no agendamento).
+        if (dcVeioDaColheita) {
+            var tc = dcCacheTipos.filter(function (x) { return x.nome.toLowerCase().indexOf('colh') > -1; })[0];
+            if (tc) $('#agTipo').val(String(tc.idTipo));
+        }
+        $('#agTipo').prop('disabled', dcVeioDaColheita);
+        // Agendamento não exige presença no ponto: responsável da lista sem filtro de data.
+        $('#agResponsavel').html(dcOptFuncSemData || dcOptFunc);
+        $('#agData').val(new Date().toISOString().slice(0, 10));
+        $('#agDescricao, #agObs').val('');
+        $('#modalAgendarDiario').modal('show');
+    });
+}
+
+function dcSalvarAgendar() {
+    var idQuadra = parseInt($('#agTalhao').val()) || null;
+    var idResponsavel = parseInt($('#agResponsavel').val()) || null;
+    var idTipoAtividade = parseInt($('#agTipo').val()) || 0;
+    var data = $('#agData').val();
+    if (!idQuadra || !idResponsavel || !idTipoAtividade || !data) {
+        $('#alertAgendar').removeClass('d-none').addClass('alert-danger').text('Talhão, responsável, tipo de atividade e data prevista são obrigatórios.');
+        return;
+    }
+    var q = dcCacheTalhao.filter(function (x) { return x.idQuadra === idQuadra; })[0];
+    var payload = {
+        acao: 'create', idArea: dcAreaId, idQuadra: idQuadra,
+        idCultura: q && q.idAlimento ? q.idAlimento : null,
+        idResponsavel: idResponsavel, idTipoAtividade: idTipoAtividade,
+        status: 'PLANEJADA', data: data, dataPrevista: data,
+        descricao: $('#agDescricao').val(), observacoes: $('#agObs').val(),
+        funcionarios: [], maquinas: [], insumos: []
+    };
+    if (dcVeioDaColheita) payload.origem = 'colheita';   // servidor recusa outro tipo por esse fluxo
+    $.ajax({
+        url: AGRO_CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json; charset=utf-8',
+        data: JSON.stringify(payload),
+        success: function (res) {
+            if (res.ok) { $('#modalAgendarDiario').modal('hide'); mostrarAlerta(res.msg + (res.numeroDiario ? ' (' + res.numeroDiario + ')' : ''), 'success', '#alertPerfil'); dcCarregarLista(); }
+            else $('#alertAgendar').removeClass('d-none').addClass('alert-danger').text(res.msg);
+        },
+        error: function (xhr) { var m = 'Erro ao agendar atividade.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} $('#alertAgendar').removeClass('d-none').addClass('alert-danger').text(m); }
+    });
+}
+
+var dcFuncEditavel = true;   // false quando editando um diário já existente (funcionários viram somente leitura; use "Registrar execução")
+var dcDespEditavel = true;   // false quando editando um diário já existente (despesas viram somente leitura; use "Registrar execução")
+
+/**
+ * Empreita não trabalha por hora: esconde/desabilita o campo Horas e mantém o Valor(auto) = valor
+ * da empreitada. Regime PRODUCAO (Colheita por caixa) troca o campo Horas por Qtd caixas + Preço/
+ * caixa, independente do tipo de contrato — CLT/DIARISTA/EMPREITA podem estar em regime PRODUCAO.
+ */
+/**
+ * Caixas colhidas é sempre pedido na Colheita (é volume físico, vale pros dois regimes); Preço/
+ * caixa é exclusivo de PRODUCAO (só ali o preço afeta o pagamento); Horas some quando PRODUCAO
+ * (não é pago por hora) e quando EMPREITA (valor fixo, não depende de horas).
+ */
+function dcAtualizarCampoHoras($tr, funcEditavel) {
+    var tipo = $tr.find('.dc-ftipo').val();
+    var colheita = dcEhAtividadeCaixa();
+    var $horas = $tr.find('.dc-fhoras');
+    var $caixas = $tr.find('.dc-fcaixas');
+    var $preco = $tr.find('.dc-fprecocaixa');
+    var regime = dcAplicarRegimeProducao($tr, 'dc', colheita, funcEditavel);
+
+    if (!colheita) {
+        $caixas.addClass('d-none'); $preco.addClass('d-none'); $horas.removeClass('d-none');
+        if (tipo === 'EMPREITA') { $horas.val('').prop('disabled', true).attr('placeholder', '—'); }
+        else { $horas.prop('disabled', !funcEditavel).attr('placeholder', '2h30 / 45min / 1,5'); }
+        return;
+    }
+    $caixas.removeClass('d-none').prop('disabled', !funcEditavel);
+    if (regime === 'PRODUCAO') {
+        $horas.addClass('d-none').prop('disabled', true);
+        $preco.removeClass('d-none').prop('disabled', !funcEditavel);
+    } else {
+        $preco.addClass('d-none');
+        $horas.removeClass('d-none');
+        if (tipo === 'EMPREITA') { $horas.val('').prop('disabled', true).attr('placeholder', '—'); }
+        else { $horas.prop('disabled', !funcEditavel).attr('placeholder', '2h30 / 45min / 1,5'); }
+    }
+}
+
+/**
+ * Funcionário de Produção (Colhedor/Embalador) só é pago por caixa: trava o Regime em Produção e
+ * sugere o Preço/caixa do cadastro (valorporunidade) se ainda estiver vazio. Demais tipos: regime
+ * livre. Devolve o regime efetivo da linha. prefix = 'dc' (cadastro) ou 'ex' (nova execução).
+ */
+function dcAplicarRegimeProducao($tr, prefix, atividadeCaixa, funcEditavel) {
+    var $reg = $tr.find('.' + prefix + '-fregime');
+    if (atividadeCaixa && $tr.find('.' + prefix + '-ftipo').val() === 'PRODUCAO') {
+        $reg.val('PRODUCAO').prop('disabled', true);
+    } else {
+        $reg.prop('disabled', !funcEditavel);
+    }
+    if (funcEditavel && atividadeCaixa && $reg.val() === 'PRODUCAO') dcSugerirPrecoCaixa($tr, prefix);
+    return $reg.val();
+}
+
+/**
+ * Preço/caixa sugerido numa linha em regime Produção: na Colheita, o preço da caixa cadastrado em
+ * Despesas/Custos para o alimento do talhão + área (dcPrecoCaixaRef) tem prioridade; senão, para
+ * funcionário de Produção, o preço do cadastro dele (data-ref). Só preenche campo vazio ou que foi
+ * preenchido automaticamente (data-auto="1") — o que o usuário digitou fica.
+ */
+function dcSugerirPrecoCaixa($tr, prefix) {
+    var $p = $tr.find('.' + prefix + '-fprecocaixa');
+    if ($p.val() && $p.attr('data-auto') !== '1') return;
+    var v = 0;
+    if (dcEhColheita() && dcPrecoCaixaRef > 0) v = dcPrecoCaixaRef;
+    else if ($tr.find('.' + prefix + '-ftipo').val() === 'PRODUCAO') v = Number($tr.find('.' + prefix + '-fpessoa :selected').attr('data-ref')) || 0;
+    if (v > 0) $p.val(v).attr('data-auto', '1');
+    else if ($p.attr('data-auto') === '1') $p.val('').removeAttr('data-auto');   // sugestão de outro talhão/tipo
+}
+
+/**
+ * Colheita: busca em Despesas/Custos (V28) o preço da caixa CAIXA_COLHEITA/CONTENTOR do alimento do
+ * talhão + área. Achou: preenche o Preço/cx das linhas em Produção. Não achou: aviso discreto — ao
+ * salvar, o servidor registra o preço da primeira linha (DiarioCampoDAO.registrarPrecoCaixaSeAusente).
+ * Chamada ao trocar tipo/talhão e ao abrir um diário existente.
+ */
+function dcBuscarPrecoCaixa() {
+    var idAlimento = parseInt($('#dcCultura').val()) || 0;
+    var chave = idAlimento + '/' + dcAreaId;
+    dcPrecoCaixaRef = 0; dcPrecoCaixaChave = chave;
+    $('#dcAvisoPrecoCaixa').addClass('d-none').text('');
+    if (!dcEhColheita() || !idAlimento || !dcAreaId) return;
+    $.getJSON(AGRO_CTX + '/DespesasCustosServlet', { precoCaixa: 1, categoria: 'CAIXA_COLHEITA', idAlimento: idAlimento, idArea: dcAreaId, tipoCaixa: 'CONTENTOR' }, function (r) {
+        if (dcPrecoCaixaChave !== chave) return;   // talhão/tipo trocou enquanto buscava
+        if (r && r.encontrado && r.registro) {
+            dcPrecoCaixaRef = Number(r.registro.valordespesascustos) || 0;
+        } else {
+            $('#dcAvisoPrecoCaixa').removeClass('d-none').html('<i class="fas fa-circle-info me-1"></i>Preço da caixa não cadastrado para <strong>' +
+                dcHtml($('#dcCulturaNome').val()) + '</strong> — <strong>' + dcHtml($('#detProp').text()) +
+                '</strong>; o valor informado será registrado em Despesas/Custos.');
+        }
+        $('#dcFuncBody tr').each(function () { dcAtualizarCampoHoras($(this), dcFuncEditavel); });
+        $('#exFuncBody tr').each(function () { dcAtualizarCampoHorasExec($(this)); });
+        dcRecalcPreview();
+        dcExecRecalcPreview();
+    });
+}
+
+/** Mesma lógica de dcAtualizarCampoHoras, para as linhas do bloco "Registrar Nova Execução" (prefixo ex-). */
+function dcAtualizarCampoHorasExec($tr) {
+    var tipo = $tr.find('.ex-ftipo').val();
+    var colheita = dcEhAtividadeCaixa();
+    var regime = dcAplicarRegimeProducao($tr, 'ex', colheita, true);
+    var $horas = $tr.find('.ex-fhoras');
+    var $caixas = $tr.find('.ex-fcaixas');
+    var $preco = $tr.find('.ex-fprecocaixa');
+
+    if (!colheita) {
+        $caixas.addClass('d-none'); $preco.addClass('d-none'); $horas.removeClass('d-none');
+        if (tipo === 'EMPREITA') { $horas.val('').prop('disabled', true); } else { $horas.prop('disabled', false); }
+        return;
+    }
+    $caixas.removeClass('d-none');
+    if (regime === 'PRODUCAO') {
+        $horas.addClass('d-none').prop('disabled', true);
+        $preco.removeClass('d-none');
+    } else {
+        $preco.addClass('d-none');
+        $horas.removeClass('d-none');
+        if (tipo === 'EMPREITA') { $horas.val('').prop('disabled', true); } else { $horas.prop('disabled', false); }
+    }
+}
 function dcAddFuncRow(f) {
+    var dis = dcFuncEditavel ? '' : 'disabled';
+    // Linha nova (ainda não salva): remove só do formulário (.dc-rm). Linha histórica (já persistida,
+    // f.id vindo do servidor): remove de verdade via API (.dc-rm-hist), pois foi lançada errada e
+    // precisa recalcular o custo — não dá pra simplesmente tirar da tela, como faz uma linha nova.
+    var btnCell = dcFuncEditavel
+        ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm" title="Remover"><i class="fas fa-trash"></i></button>'
+        : (f && f.id ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm-hist" data-tipo="funcionario" data-id="' + f.id + '" title="Remover este lançamento (recalcula o custo)"><i class="fas fa-trash"></i></button>' : '');
     $('#dcFuncBody').append('<tr>' +
-        '<td><select class="form-select form-select-sm dc-fpessoa">' + dcOptFunc + '</select></td>' +
+        '<td><select class="form-select form-select-sm dc-fpessoa" ' + dis + '>' + dcOptFunc + '</select></td>' +
         '<td><input class="form-control form-control-sm dc-ftipo" readonly placeholder="—" style="width:90px"></td>' +
-        '<td><input class="form-control form-control-sm dc-ffuncao" maxlength="60"></td>' +
-        '<td><input type="text" class="form-control form-control-sm dc-fhoras" placeholder="2h30 / 45min / 1,5" title="Aceita horas e minutos: 2h30, 45min, 2:30 ou 1,5" value=""></td>' +
-        '<td><input type="number" class="form-control form-control-sm dc-fvalor" min="0" step="0.01" value="0"></td>' +
-        '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger dc-rm"><i class="fas fa-trash"></i></button></td></tr>');
+        '<td class="dc-col-regime d-none"><select class="form-select form-select-sm dc-fregime" ' + dis + '>' +
+            '<option value="REGIME_SISTEMA">Sistema</option><option value="PRODUCAO">Produção (caixa)</option></select></td>' +
+        // Colheita/Processamento: Regime | Preço | Caixas | Horas | Valor (colunas .dc-col-regime);
+        // demais atividades: só Horas | Valor.
+        '<td class="dc-col-regime d-none"><input type="number" class="form-control form-control-sm dc-fprecocaixa d-none" placeholder="Preço/cx" title="Preço por caixa (regime Produção)" min="0.01" step="0.01" ' + dis + '></td>' +
+        '<td class="dc-col-regime d-none"><input type="number" class="form-control form-control-sm dc-fcaixas d-none" placeholder="Caixas" min="0.01" step="0.01" ' + dis + '></td>' +
+        '<td><input type="text" class="form-control form-control-sm dc-fhoras" placeholder="2h30 / 45min / 1,5" title="Aceita horas e minutos: 2h30, 45min, 2:30 ou 1,5" value="" ' + dis + '></td>' +
+        '<td><input type="number" class="form-control form-control-sm dc-fvalor bg-light" readonly title="Calculado automaticamente conforme o tipo de funcionário" value="0"></td>' +
+        '<td class="text-center">' + btnCell + '</td></tr>');
     if (f) {
-        var $tr = $('#dcFuncBody tr:last');
-        $tr.find('.dc-fpessoa').val(String(f.idPessoa)); $tr.find('.dc-ftipo').val(f.tipoFuncionario || '');
-        $tr.find('.dc-ffuncao').val(f.funcaoExercida || '');
+        var $tr = $('#dcFuncBody tr:last'); var $sel = $tr.find('.dc-fpessoa');
+        $tr.attr('data-exec', f.dataExecucao || '');   // dia já lançado: some da lista da nova execução desse dia
+        $sel.val(String(f.idPessoa));
+        // Somente leitura (execução de outro dia) pode não estar na lista filtrada atual do select —
+        // garante que o nome apareça mesmo assim, adicionando a opção de volta.
+        if ($sel.val() !== String(f.idPessoa)) {
+            $sel.append('<option value="' + f.idPessoa + '">' + (f.nomePessoa || ('#' + f.idPessoa)) + '</option>');
+            $sel.val(String(f.idPessoa));
+        }
+        $tr.find('.dc-ftipo').val(f.tipoFuncionario || '');
+        $tr.find('.dc-fregime').val(f.regimeTrabalho || 'REGIME_SISTEMA');
         $tr.find('.dc-fhoras').val(Number(f.horasTrabalhadas) > 0 ? dcFormatHoras(f.horasTrabalhadas) : '');
-        $tr.find('.dc-fvalor').val(f.valorContratado || 0);
+        if (f.quantidadeCaixas != null) $tr.find('.dc-fcaixas').val(f.quantidadeCaixas);
+        if (f.regimeTrabalho === 'PRODUCAO') {
+            $tr.find('.dc-fprecocaixa').val(f.precoPorCaixa || 0);
+            $tr.find('.dc-fvalor').val(f.custo || f.valorRegime || 0);
+        } else {
+            $tr.find('.dc-fvalor').val(f.custo || f.valorContratado || 0);
+        }
+        dcAtualizarCampoHoras($tr, dcFuncEditavel);
     }
     dcAtualizarResponsavel();
+    dcAtualizarVisibilidadeColheita();
 }
-function dcAddMaqRow(m) {
+/** @param bodySel corpo da tabela de destino — permite reuso no modal dedicado de Colheita (#chMaqBody). */
+function dcAddMaqRow(m, bodySel) {
+    bodySel = bodySel || '#dcMaqBody';
     if (!m && !dcCacheMaq.length) {
         preReqAlerta('#alertDiario', 'Não há <strong>Maquinário</strong> cadastrado. Cadastre em Configuração → Maquinário para usar aqui.',
             CTX + '/view/admin/maquina.jsp', 'Cadastrar Maquinário');
@@ -4199,13 +5129,13 @@ function dcAddMaqRow(m) {
     }
     var opt = '<option value="">Selecione</option>';
     dcCacheMaq.forEach(function (mq) { opt += '<option value="' + mq.idMaquina + '" data-tipo="' + mq.tipo + '" data-ch="' + (mq.custoHora || 0) + '" data-ck="' + (mq.custoKm || 0) + '">' + mq.nome + ' (' + mq.tipo + ')</option>'; });
-    $('#dcMaqBody').append('<tr>' +
+    $(bodySel).append('<tr>' +
         '<td><select class="form-select form-select-sm dc-mmaq">' + opt + '</select></td>' +
         '<td class="d-flex align-items-center gap-1"><input type="number" class="form-control form-control-sm dc-muso" min="0" step="0.1" value="0"><span class="dc-mun small text-muted">h</span></td>' +
         '<td class="text-end dc-mcusto">R$ 0,00</td>' +
         '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger dc-rm"><i class="fas fa-trash"></i></button></td></tr>');
     if (m) {
-        var $tr = $('#dcMaqBody tr:last');
+        var $tr = $(bodySel + ' tr:last');
         if (m.idMaquina) $tr.find('.dc-mmaq').val(String(m.idMaquina));
         var opt2 = $tr.find('.dc-mmaq :selected');
         var isVeic = (opt2.data('tipo') === 'VEICULO');
@@ -4222,34 +5152,271 @@ function dcAtualizarLinhaMaquina($tr) {
     $tr.find('.dc-mcusto').text(dcMoney(unit * uso));
     dcRecalcPreview();
 }
-function dcAddInsRow(i) {
-    if (!i && !dcCacheIns.length) {
-        preReqAlerta('#alertDiario', 'Não há <strong>Insumo</strong> cadastrado. Cadastre no Estoque de Insumos para usar aqui.',
+function dcAddInsRowDef(i) {
+    if (!i && !dcCacheIns.some(function (x) { return x.categoria === 'DEFENSIVO'; })) {
+        preReqAlerta('#alertDiario', 'Não há <strong>Insumo Defensivo</strong> cadastrado. Cadastre no Estoque de Insumos para usar aqui.',
             CTX + '/view/admin/estoque.jsp', 'Cadastrar Insumo');
         return;
     }
-    $('#dcInsBody').append('<tr>' +
-        '<td><select class="form-select form-select-sm dc-ipro">' + dcInsumoOpts() + '</select></td>' +
-        '<td><input type="number" class="form-control form-control-sm dc-iqtd" min="0" step="0.001" value="0"></td>' +
-        '<td><input class="form-control form-control-sm dc-idose" maxlength="60"></td>' +
+    $('#dcInsDefBody').append('<tr>' +
+        '<td><select class="form-select form-select-sm dc-ipro">' + dcInsumoOptsCategoria('DEFENSIVO') + '</select></td>' +
+        '<td><div class="input-group input-group-sm">' +
+            '<input type="text" inputmode="decimal" class="form-control dc-idosepu" value="" placeholder="0,0000" title="Quantidade do produto, na unidade do cadastro, por litro ou kg de calda">' +
+            '<span class="input-group-text dc-iunid">—</span>' +
+        '</div></td>' +
+        '<td><input type="text" inputmode="decimal" class="form-control dc-idosetotal" value="" placeholder="0,000" title="Total de calda efetivamente aplicada"></td>' +
+        '<td><div class="input-group input-group-sm"><input type="text" class="form-control dc-iqtdtotal bg-light" readonly value="0" title="Quantidade total consumida, debitada do estoque"><span class="input-group-text dc-iunid2">—</span></div></td>' +
         '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger dc-rm"><i class="fas fa-trash"></i></button></td></tr>');
+    var $tr = $('#dcInsDefBody tr:last');
+    aplicarMascaraDecimal($tr.find('.dc-idosepu'), 4);
+    aplicarMascaraDecimal($tr.find('.dc-idosetotal'), 3);
     if (i) {
-        var $tr = $('#dcInsBody tr:last');
-        $tr.find('.dc-ipro').val(String(i.idInsumo)); $tr.find('.dc-iqtd').val(i.quantidade || 0); $tr.find('.dc-idose').val(i.doseAplicada || '');
+        $tr.find('.dc-ipro').val(String(i.idInsumo));
+        if (i.dosePorUnidade != null) $tr.find('.dc-idosepu').val(exibirDecimalNatural(i.dosePorUnidade, 4));
+        if (i.doseTotalAplicada != null) $tr.find('.dc-idosetotal').val(exibirDecimalNatural(i.doseTotalAplicada, 3));
+    }
+    dcAtualizarLinhaInsumoDef($tr);
+}
+
+function dcAddInsRowAdu(i) {
+    if (!i && !dcCacheIns.some(function (x) { return x.categoria === 'ADUBO'; })) {
+        preReqAlerta('#alertDiario', 'Não há <strong>Insumo Adubo</strong> cadastrado. Cadastre no Estoque de Insumos para usar aqui.',
+            CTX + '/view/admin/estoque.jsp', 'Cadastrar Insumo');
+        return;
+    }
+    $('#dcInsAduBody').append('<tr>' +
+        '<td><select class="form-select form-select-sm dc-ipro">' + dcInsumoOptsCategoria('ADUBO') + '</select></td>' +
+        '<td><div class="input-group input-group-sm">' +
+            '<select class="form-select form-select-sm dc-iforma" style="max-width:9.5rem" title="Como o adubo foi aplicado: em sacos (escolha o peso do saco), em toneladas ou em kg">' +
+                '<option value="S5">Saco 5 kg</option><option value="S10">Saco 10 kg</option><option value="S25">Saco 25 kg</option><option value="S50">Saco 50 kg</option>' +
+                '<option value="T">Tonelada</option><option value="KG">Quilo (kg)</option></select>' +
+            '<input type="text" inputmode="decimal" class="form-control dc-iqtdinf" value="" placeholder="0" title="Quantidade aplicada na forma escolhida">' +
+            '<span class="input-group-text dc-iqtdlbl">sacos</span>' +
+        '</div></td>' +
+        '<td><input type="text" inputmode="numeric" class="form-control form-control-sm dc-iplantas" value="" data-auto="1" title="Plantas do talhão que receberam o adubo (padrão: todas as plantas do talhão)"></td>' +
+        '<td><input type="text" class="form-control form-control-sm dc-iporplanta bg-light" readonly value="—" title="Dose por planta = total aplicado ÷ nº de plantas"></td>' +
+        '<td><div class="input-group input-group-sm"><input type="text" class="form-control dc-iqtdtotal bg-light" readonly value="0" title="Quantidade total consumida, debitada do estoque"><span class="input-group-text dc-iunid2">—</span></div></td>' +
+        '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger dc-rm"><i class="fas fa-trash"></i></button></td></tr>');
+    var $tr = $('#dcInsAduBody tr:last');
+    aplicarMascaraDecimal($tr.find('.dc-iqtdinf'), 3);
+    $tr.find('.dc-iplantas').val(dcPlantasDoTalhao() || '');
+    if (i) {
+        $tr.find('.dc-ipro').val(String(i.idInsumo));
+        var un = $tr.find('.dc-ipro :selected').data('unidade');
+        if (i.formaAplicacao) {
+            $tr.find('.dc-iforma').val(i.formaAplicacao === 'SACO' ? 'S' + Number(i.pesoSacoKg) : (i.formaAplicacao === 'TONELADA' ? 'T' : 'KG'));
+            $tr.find('.dc-iqtdinf').val(exibirDecimalNatural(i.qtdInformada, 3));
+            if (i.plantasAplicadas) $tr.find('.dc-iplantas').val(i.plantasAplicadas).attr('data-auto', '0');
+        } else if (i.quantidadeDireta != null) {
+            // Lançamento anterior à V27 (só a quantidade total): reabre como t ou kg.
+            var q = Number(i.quantidadeDireta);
+            $tr.find('.dc-iforma').val(un === 'T' ? 'T' : 'KG');
+            $tr.find('.dc-iqtdinf').val(exibirDecimalNatural(un === 'G' ? q / 1000 : q, 3));
+        }
+        $tr.attr('data-ins', String(i.idInsumo));
+    }
+    dcAtualizarLinhaInsumoAdu($tr);
+}
+
+/** Nº de plantas do talhão selecionado no Diário (0 se não houver). */
+function dcPlantasDoTalhao() {
+    var idq = parseInt($('#dcTalhao').val()) || 0;
+    var q = dcCacheTalhao.filter(function (x) { return x.idQuadra === idq; })[0];
+    return q ? (parseInt(q.numeroPlantas) || 0) : 0;
+}
+
+/** Ao trocar o talhão, atualiza as plantas das linhas de adubo que o usuário não editou. */
+function dcAtualizarPlantasAdubo() {
+    var p = dcPlantasDoTalhao();
+    $('#dcInsAduBody tr').each(function () {
+        var $p = $(this).find('.dc-iplantas');
+        if ($p.attr('data-auto') === '1') $p.val(p || '');
+        dcAtualizarLinhaInsumoAdu($(this));
+    });
+}
+
+var DC_PESOS_SACO = [5, 10, 25, 50];
+function dcEhMassa(un) { return un === 'G' || un === 'KG' || un === 'T'; }
+
+/** Lê a forma de aplicação da linha de adubo: {forma: SACO|TONELADA|KG, pesoSacoKg}. */
+function dcFormaAdubo($tr) {
+    var v = $tr.find('.dc-iforma').val() || 'KG';
+    if (v.charAt(0) === 'S') return { forma: 'SACO', pesoSacoKg: Number(v.slice(1)) };
+    return { forma: v === 'T' ? 'TONELADA' : 'KG', pesoSacoKg: null };
+}
+
+/** Mostra a unidade do insumo escolhido e recalcula a quantidade total consumida (linha Defensivo: dose do produto × total de calda aplicada). */
+function dcAtualizarLinhaInsumoDef($tr) {
+    var opt = $tr.find('.dc-ipro :selected');
+    var unidade = opt.data('unidade') || '—';
+    $tr.find('.dc-iunid,.dc-iunid2').text(unidade);
+    var dosePu = lerDecimalBR($tr.find('.dc-idosepu').val());
+    var doseTotal = lerDecimalBR($tr.find('.dc-idosetotal').val());
+    $tr.find('.dc-iqtdtotal').val(exibirDecimalBR(dosePu * doseTotal, 3));
+}
+
+/**
+ * Linha Adubo: identifica pelo cadastro do insumo como ele chega (saco de 5/10/25/50 kg ou
+ * tonelada) e pré-seleciona a forma; calcula o total (sacos × peso, t × 1000 ou kg), converte para
+ * a unidade do insumo (debitada do estoque) e a dose por planta. Ex.: 10 sacos de 50 kg em 50
+ * plantas = 500 kg, 10 kg/planta; 5 t em 500 plantas = 10 kg/planta. O servidor refaz a conta
+ * (DiarioCampoDAO.inserirInsumo) — aqui é só a prévia.
+ */
+function dcAtualizarLinhaInsumoAdu($tr) {
+    var opt = $tr.find('.dc-ipro :selected');
+    var unidade = opt.data('unidade') || '';
+    var massa = dcEhMassa(unidade);
+    $tr.find('.dc-iunid2').text(unidade || '—');
+    // Insumo trocado: pré-seleciona a forma conforme o cadastro (saco padrão → saco; unidade T → tonelada).
+    if (opt.val() && $tr.attr('data-ins') !== String(opt.val())) {
+        $tr.attr('data-ins', String(opt.val()));
+        var embKg = Math.round(insUnidadeParaKg(parseFloat(opt.data('embalagem')) || 0, unidade) * 1000) / 1000;
+        $tr.find('.dc-iforma').val(DC_PESOS_SACO.indexOf(embKg) >= 0 ? 'S' + embKg : (unidade === 'T' ? 'T' : 'KG'));
+    }
+    // Adubo que não é de massa (ex.: foliar em litros): quantidade direto na unidade do insumo.
+    $tr.find('.dc-iforma').toggleClass('d-none', !massa);
+    $tr.find('.dc-iplantas').prop('disabled', !massa);
+    var qtd = lerDecimalBR($tr.find('.dc-iqtdinf').val());
+    var plantas = parseInt($tr.find('.dc-iplantas').val()) || 0;
+    if (!massa) {
+        $tr.find('.dc-iqtdlbl').text(unidade || '—');
+        $tr.find('.dc-iporplanta').val('—');
+        $tr.find('.dc-iqtdtotal').val(exibirDecimalBR(qtd, 3));
+        return;
+    }
+    var f = dcFormaAdubo($tr);
+    $tr.find('.dc-iqtdlbl').text(f.forma === 'SACO' ? 'sacos' : (f.forma === 'TONELADA' ? 't' : 'kg'));
+    var totalKg = f.forma === 'SACO' ? qtd * f.pesoSacoKg : (f.forma === 'TONELADA' ? qtd * 1000 : qtd);
+    $tr.find('.dc-iqtdtotal').val(exibirDecimalBR(insKgParaUnidade(totalKg, unidade), 3));
+    var txt = '—';
+    if (plantas > 0 && totalKg > 0) {
+        var kgPl = totalKg / plantas;
+        txt = f.forma === 'TONELADA'
+            ? exibirDecimalNatural(kgPl / 1000, 4) + ' t (' + exibirDecimalNatural(kgPl, 3) + ' kg)/planta'
+            : exibirDecimalNatural(kgPl, 3) + ' kg/planta';
+    }
+    $tr.find('.dc-iporplanta').val(txt);
+}
+
+/**
+ * Aplica classificação/valor de referência da despesa selecionada numa linha (Fixo trava o
+ * valor unitário no valor do catálogo; Variável libera edição, sugerindo o valor de referência
+ * — cada linha pode ter seu próprio preço, sem forçar média). Usado tanto no formulário
+ * principal (prefix 'dc') quanto no bloco de execução (prefix 'ex').
+ */
+function dcAplicarDespesaSelecionada($tr, prefix) {
+    var opt = $tr.find('.' + prefix + '-ditem :selected');
+    var classificacao = opt.data('classificacao') || '';
+    var ref = Number(opt.data('ref') || 0);
+    var variavel = classificacao === 'VARIAVEL';
+    $tr.find('.' + prefix + '-dclass').text(classificacao ? (variavel ? 'Variável' : 'Fixo') : '—')
+        .toggleClass('bg-warning text-dark', variavel).toggleClass('bg-secondary', !variavel);
+    $tr.find('.' + prefix + '-dvalor').prop('readonly', !variavel).val(ref.toFixed(2));
+    dcRecalcLinhaDespesa($tr, prefix);
+}
+function dcRecalcLinhaDespesa($tr, prefix) {
+    var qtd = Number($tr.find('.' + prefix + '-dqtd').val()) || 0;
+    var valor = Number($tr.find('.' + prefix + '-dvalor').val()) || 0;
+    $tr.find('.' + prefix + '-dsub').val(dcMoney(qtd * valor));
+}
+
+function dcAddDespRow(d) {
+    if (!d && !dcCacheDesp.length) {
+        preReqAlerta('#alertDiario', 'Não há <strong>Despesa/Custo</strong> cadastrada. Cadastre em Configuração → Custos e Despesas para usar aqui.',
+            CTX + '/view/admin/despesascustos.jsp', 'Cadastrar Despesa/Custo');
+        return;
+    }
+    var dis = dcDespEditavel ? '' : 'disabled';
+    var btnCell = dcDespEditavel
+        ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm" title="Remover"><i class="fas fa-trash"></i></button>'
+        : (d && d.id ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm-hist" data-tipo="despesa" data-id="' + d.id + '" title="Remover esta despesa (recalcula o custo)"><i class="fas fa-trash"></i></button>' : '');
+    $('#dcDespBody').append('<tr>' +
+        '<td><select class="form-select form-select-sm dc-ditem" ' + dis + '>' + dcOptDesp + '</select></td>' +
+        '<td><span class="badge dc-dclass bg-secondary">—</span></td>' +
+        '<td><input type="number" class="form-control form-control-sm dc-dqtd" min="0.01" step="0.01" value="1" ' + dis + '></td>' +
+        '<td><input type="number" class="form-control form-control-sm dc-dvalor" min="0" step="0.01" value="0" readonly></td>' +
+        '<td><input type="text" class="form-control form-control-sm dc-dsub bg-light" readonly value="R$ 0,00"></td>' +
+        '<td class="text-center">' + btnCell + '</td></tr>');
+    if (d) {
+        var $tr = $('#dcDespBody tr:last');
+        var $sel = $tr.find('.dc-ditem');
+        $sel.val(String(d.idDespesaCusto));
+        // Histórico de outra execução pode não estar na lista filtrada atual do select —
+        // garante que o nome apareça mesmo assim, adicionando a opção de volta.
+        if ($sel.val() !== String(d.idDespesaCusto)) {
+            $sel.append('<option value="' + d.idDespesaCusto + '">' + (d.descricao || ('#' + d.idDespesaCusto)) + '</option>');
+            $sel.val(String(d.idDespesaCusto));
+        }
+        var variavel = d.classificacao === 'VARIAVEL';
+        $tr.find('.dc-dclass').text(variavel ? 'Variável' : 'Fixo').toggleClass('bg-warning text-dark', variavel).toggleClass('bg-secondary', !variavel);
+        $tr.find('.dc-dqtd').val(d.quantidade != null ? d.quantidade : 1);
+        $tr.find('.dc-dvalor').val(Number(d.valorUnitario || 0).toFixed(2));
+        $tr.find('.dc-dsub').val(dcMoney(d.valor));
     }
 }
 
+function dcAddExecDespRow() {
+    if (!dcCacheDesp.length) {
+        preReqAlerta('#alertDiario', 'Não há <strong>Despesa/Custo</strong> cadastrada. Cadastre em Configuração → Custos e Despesas para usar aqui.',
+            CTX + '/view/admin/despesascustos.jsp', 'Cadastrar Despesa/Custo');
+        return;
+    }
+    $('#exDespBody').append('<tr>' +
+        '<td><select class="form-select form-select-sm ex-ditem">' + dcOptDesp + '</select></td>' +
+        '<td><span class="badge ex-dclass bg-secondary">—</span></td>' +
+        '<td><input type="number" class="form-control form-control-sm ex-dqtd" min="0.01" step="0.01" value="1"></td>' +
+        '<td><input type="number" class="form-control form-control-sm ex-dvalor" min="0" step="0.01" value="0" readonly></td>' +
+        '<td><input type="text" class="form-control form-control-sm ex-dsub bg-light" readonly value="R$ 0,00"></td>' +
+        '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger ex-rm"><i class="fas fa-trash"></i></button></td></tr>');
+}
+
 /** Custo estimado ao vivo (Funcionários + Máquinas + Insumos). */
+/**
+ * Valor(auto) de um lançamento de mão de obra, conforme o tipo do funcionário:
+ *  - CLT: até 8h, horas × valor da hora normal; acima de 8h, 8h à hora normal
+ *    + as horas excedentes à hora extra (refExtra).
+ *  - DIARISTA: até 8h, prorateado (horas × diária/8); acima de 8h, a diária cheia.
+ *  - EMPREITA (e demais): valor fixo acordado, não depende de horas.
+ * Espelha o cálculo autoritativo do servidor em DiarioCampoDAO.recalcularCustos —
+ * aqui é só a prévia exibida antes de salvar.
+ */
+function dcValorFuncionario(tipo, ref, refExtra, horas) {
+    ref = Number(ref) || 0; refExtra = Number(refExtra) || 0; horas = Number(horas) || 0;
+    if (tipo === 'CLT') {
+        if (horas > 8) return (8 * ref) + ((horas - 8) * refExtra);
+        return horas * ref;
+    }
+    if (tipo === 'DIARISTA') {
+        if (horas > 8) return ref;
+        return horas * (ref / 8);
+    }
+    return ref;   // EMPREITA
+}
 function dcRecalcPreview() {
     var total = 0;
     $('#dcFuncBody tr').each(function () {
+        if (!dcFuncEditavel) {
+            // Somente leitura (diário já existente): soma o custo já calculado pelo servidor,
+            // não recalcula a partir do select (que pode não ter a opção do funcionário daquele dia).
+            total += Number($(this).find('.dc-fvalor').val()) || 0;
+            return;
+        }
         var opt = $(this).find('.dc-fpessoa :selected'); if (!opt.val()) return;
-        var tipo = opt.data('tipo'); var ref = Number(opt.data('ref') || 0);
-        var horas = dcParseHoras($(this).find('.dc-fhoras').val());
-        var valor = Number($(this).find('.dc-fvalor').val()) || 0;
-        if (tipo === 'CLT') total += ref * horas;
-        else if (tipo === 'DIARISTA') total += ref;
-        else if (tipo === 'EMPREITA') total += valor;
+        var valor;
+        if ($(this).find('.dc-fregime').val() === 'PRODUCAO') {
+            // Colheita por caixa: independe do cadastro do funcionário (CLT/diária/empreita) —
+            // anula o cálculo padrão do contrato para esta linha.
+            var caixas = Number($(this).find('.dc-fcaixas').val()) || 0;
+            var precoCx = Number($(this).find('.dc-fprecocaixa').val()) || 0;
+            valor = caixas * precoCx;
+        } else {
+            var tipo = opt.data('tipo'); var ref = Number(opt.data('ref') || 0); var refExtra = Number(opt.data('refextra') || 0);
+            var horas = dcParseHoras($(this).find('.dc-fhoras').val());
+            // Valor é sempre calculado a partir do cadastro do funcionário (custo/hora CLT, diária ou empreita fixa).
+            valor = dcValorFuncionario(tipo, ref, refExtra, horas);
+        }
+        $(this).find('.dc-fvalor').val(valor.toFixed(2));
+        total += valor;
     });
     $('#dcMaqBody tr').each(function () {
         var opt = $(this).find('.dc-mmaq :selected'); if (!opt.val()) return;
@@ -4257,35 +5424,108 @@ function dcRecalcPreview() {
         var unit = isVeic ? Number(opt.data('ck') || 0) : Number(opt.data('ch') || 0);
         total += unit * (Number($(this).find('.dc-muso').val()) || 0);
     });
-    $('#dcInsBody tr').each(function () {
+    $('#dcInsDefBody tr').each(function () {
         var opt = $(this).find('.dc-ipro :selected'); if (!opt.val()) return;
-        total += Number(opt.data('preco') || 0) * (Number($(this).find('.dc-iqtd').val()) || 0);
+        dcAtualizarLinhaInsumoDef($(this));
+        var qtdTotal = lerDecimalBR($(this).find('.dc-iqtdtotal').val());
+        total += Number(opt.data('preco') || 0) * qtdTotal;
+    });
+    $('#dcInsAduBody tr').each(function () {
+        var opt = $(this).find('.dc-ipro :selected'); if (!opt.val()) return;
+        dcAtualizarLinhaInsumoAdu($(this));
+        var qtdTotal = lerDecimalBR($(this).find('.dc-iqtdtotal').val());
+        total += Number(opt.data('preco') || 0) * qtdTotal;
+    });
+    $('#dcDespBody tr').each(function () {
+        var opt = $(this).find('.dc-ditem :selected'); if (!opt.val()) return;
+        var qtd = Number($(this).find('.dc-dqtd').val()) || 0;
+        var valor = Number($(this).find('.dc-dvalor').val()) || 0;
+        total += qtd * valor;
     });
     $('#dcTotalPreview').text(dcMoney(total));
 }
 
 function dcSalvar() {
-    var funcionarios = [];
+    var ehColheita = dcEhColheita();
+    var ehCaixa = dcEhAtividadeCaixa();   // Colheita ou Processamento
+    var funcionarios = [], caixasInvalidas = false, precoInvalido = false;
     $('#dcFuncBody tr').each(function () {
         var id = $(this).find('.dc-fpessoa').val(); if (!id) return;
+        var regime = ehCaixa ? ($(this).find('.dc-fregime').val() || null) : null;
+        var caixas = null, precoCx = null;
+        if (ehCaixa) {
+            // Caixas colhidas vale pros dois regimes na Colheita (é volume físico, não forma de
+            // pagamento); no Processamento só é obrigatório para quem é pago por caixa.
+            // Preço/caixa só importa em PRODUCAO, que é quem tem o pagamento calculado por ele.
+            caixas = parseFloat($(this).find('.dc-fcaixas').val()) || 0;
+            if (caixas <= 0 && (ehColheita || regime === 'PRODUCAO')) caixasInvalidas = true;
+            if (caixas <= 0) caixas = null;
+            if (regime === 'PRODUCAO') {
+                precoCx = parseFloat($(this).find('.dc-fprecocaixa').val()) || 0;
+                if (precoCx <= 0) precoInvalido = true;
+            }
+        }
         funcionarios.push({ idPessoa: parseInt(id), tipoFuncionario: $(this).find('.dc-ftipo').val(),
-            funcaoExercida: $(this).find('.dc-ffuncao').val(), horasTrabalhadas: dcParseHoras($(this).find('.dc-fhoras').val()),
-            valorContratado: parseFloat($(this).find('.dc-fvalor').val()) || 0 });
+            horasTrabalhadas: dcParseHoras($(this).find('.dc-fhoras').val()),
+            valorContratado: parseFloat($(this).find('.dc-fvalor').val()) || 0,
+            regimeTrabalho: regime, quantidadeCaixas: caixas, precoPorCaixa: precoCx });
     });
+    if (caixasInvalidas) {
+        $('#alertDiario').removeClass('d-none').addClass('alert-danger')
+            .text(ehColheita ? 'Informe a quantidade de caixas colhidas (maior que zero) para cada funcionário.' : 'Informe a quantidade de caixas (maior que zero) para quem é pago por caixa.');
+        return;
+    }
+    if (precoInvalido) {
+        $('#alertDiario').removeClass('d-none').addClass('alert-danger')
+            .text('Para funcionários em regime de produção, informe o preço por caixa maior que zero.');
+        return;
+    }
     var maquinas = [];
     $('#dcMaqBody tr').each(function () {
         var opt = $(this).find('.dc-mmaq :selected'); var idMaq = opt.val(); if (!idMaq) return;
         var isVeic = (opt.data('tipo') === 'VEICULO'); var uso = parseFloat($(this).find('.dc-muso').val()) || 0;
         maquinas.push({ idMaquina: parseInt(idMaq), horasTrabalhadas: isVeic ? 0 : uso, km: isVeic ? uso : 0 });
     });
+    // quantidade não é mais enviada: o servidor calcula dosePorUnidade × doseTotalAplicada (defensivo)
+    // ou usa quantidadeDireta direto (adubo) — ver DiarioCampoDAO.inserirInsumo. Qual das duas formas
+    // vale é determinado por qual das duas tabelas (Defensivo/Adubo) a linha está, não mais por um
+    // atributo de categoria no próprio insumo.
     var insumos = [], insumoInvalido = false;
-    $('#dcInsBody tr').each(function () {
-        var id = $(this).find('.dc-ipro').val(); var qtd = parseFloat($(this).find('.dc-iqtd').val()) || 0;
+    $('#dcInsDefBody tr').each(function () {
+        var id = $(this).find('.dc-ipro').val();
+        var dosePu = lerDecimalBR($(this).find('.dc-idosepu').val());
+        var doseTotal = lerDecimalBR($(this).find('.dc-idosetotal').val());
+        if (!id && dosePu === 0 && doseTotal === 0) return;
+        if (!id || dosePu <= 0 || doseTotal <= 0) { insumoInvalido = true; return; }
+        insumos.push({ idInsumo: parseInt(id), dosePorUnidade: dosePu, doseTotalAplicada: doseTotal });
+    });
+    // Adubo de massa vai pela forma (sacos/t/kg) + plantas — o servidor calcula o total e a dose por
+    // planta; adubo que não é de massa continua com a quantidade direta na unidade do insumo.
+    $('#dcInsAduBody tr').each(function () {
+        var $tr = $(this);
+        var id = $tr.find('.dc-ipro').val();
+        var qtd = lerDecimalBR($tr.find('.dc-iqtdinf').val());
         if (!id && qtd === 0) return;
         if (!id || qtd <= 0) { insumoInvalido = true; return; }
-        insumos.push({ idInsumo: parseInt(id), quantidade: qtd, doseAplicada: $(this).find('.dc-idose').val() });
+        if (!dcEhMassa($tr.find('.dc-ipro :selected').data('unidade'))) {
+            insumos.push({ idInsumo: parseInt(id), quantidadeDireta: qtd });
+            return;
+        }
+        var plantas = parseInt($tr.find('.dc-iplantas').val()) || 0;
+        if (plantas <= 0) { insumoInvalido = true; return; }
+        var f = dcFormaAdubo($tr);
+        insumos.push({ idInsumo: parseInt(id), formaAplicacao: f.forma, pesoSacoKg: f.pesoSacoKg, qtdInformada: qtd, plantasAplicadas: plantas });
     });
-    if (insumoInvalido) { $('#alertDiario').removeClass('d-none').addClass('alert-danger').text('Cada insumo precisa de produto e quantidade > 0.'); return; }
+    if (insumoInvalido) { $('#alertDiario').removeClass('d-none').addClass('alert-danger').text('Cada insumo precisa de produto e quantidade aplicada: dose por litro/kg + dose total aplicada (defensivo), ou quantidade e nº de plantas (adubo), todos maiores que zero.'); return; }
+    var despesas = [], despesaInvalida = false;
+    $('#dcDespBody tr').each(function () {
+        var id = $(this).find('.dc-ditem').val();
+        var qtd = parseFloat($(this).find('.dc-dqtd').val()) || 0;
+        if (!id && qtd === 1) return;
+        if (!id || qtd <= 0) { despesaInvalida = true; return; }
+        despesas.push({ idDespesaCusto: parseInt(id), quantidade: qtd, valorUnitario: parseFloat($(this).find('.dc-dvalor').val()) || 0 });
+    });
+    if (despesaInvalida) { $('#alertDiario').removeClass('d-none').addClass('alert-danger').text('Cada despesa precisa de um item e quantidade > 0.'); return; }
 
     var editId = $('#dcId').val();
     var payload = {
@@ -4296,10 +5536,9 @@ function dcSalvar() {
         idCultura: $('#dcCultura').val() ? parseInt($('#dcCultura').val()) : null,
         idResponsavel: parseInt($('#dcResponsavel').val()) || null,
         idTipoAtividade: parseInt($('#dcTipo').val()) || 0,
-        status: ($('#dcStatusSel').val() || 'PLANEJADA'),
-        descricao: $('#dcDescricao').val(), dataPrevista: $('#dcDataPrev').val() || null,
-        horaInicio: $('#dcHoraIni').val() || null, horaFim: $('#dcHoraFim').val() || null,
-        observacoes: $('#dcObs').val(), funcionarios: funcionarios, maquinas: maquinas, insumos: insumos
+        status: ($('#dcStatusSel').val() || 'EM_ANDAMENTO'),
+        descricao: $('#dcDescricao').val(),
+        observacoes: $('#dcObs').val(), funcionarios: funcionarios, maquinas: maquinas, insumos: insumos, despesas: despesas
     };
     if (!payload.idQuadra || !payload.idResponsavel || !payload.idTipoAtividade) {
         $('#alertDiario').removeClass('d-none').addClass('alert-danger').text('Talhão, responsável e tipo de atividade são obrigatórios.'); return;
@@ -4310,49 +5549,199 @@ function dcSalvar() {
             .html('É obrigatório uma <strong>Safra</strong> cadastrada que inclua este talhão e cubra a data. Cadastre/ajuste a safra antes de salvar.');
         return;
     }
+    // Mesma pessoa duas vezes no mesmo dia (só no cadastro novo: na edição as linhas são históricas).
+    var dupMsg = dcFuncEditavel ? dcAvisoDuplicados($('#dcFuncBody .dc-fpessoa')) : '';
+    if (dupMsg) { $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(dupMsg); return; }
+    if (dcVeioDaColheita && !editId) payload.origem = 'colheita';   // servidor recusa outro tipo por esse fluxo
+    var concluiuColheita = payload.status === 'CONCLUIDA' && dcEhColheita();
     $.ajax({
-        url: CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json; charset=utf-8',
+        url: AGRO_CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify(payload),
         success: function (res) {
-            if (res.ok) { $('#modalNovoDiario').modal('hide'); mostrarAlerta(res.msg + (res.numeroDiario ? ' (' + res.numeroDiario + ')' : ''), 'success', '#alertPerfil'); dcCarregarLista(); }
-            else $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(res.msg);
+            if (res.ok) {
+                // Cadastro aberto pela página Colheita ("Cadastrar Colheita"): volta para ela.
+                if (dcVeioDaColheita && !editId) {
+                    window.location.href = AGRO_CTX + '/view/admin/colheitaestoque.jsp';
+                    return;
+                }
+                mostrarAlerta(res.msg + (res.numeroDiario ? ' (' + res.numeroDiario + ')' : ''), 'success', '#alertPerfil');
+                dcCarregarLista();
+                // Atividade recém-passada para Execução: mantém o modal aberto e mostra o bloco de
+                // "Registrar Nova Execução" para já lançar a primeira equipe/dia, sem precisar reabrir.
+                // Colheita salva como Concluído: pergunta depois que o modal do diário fechar.
+                if (concluiuColheita) $('#modalNovoDiario').one('hidden.bs.modal', dcPerguntarIrColheita);
+                if (editId && payload.status === 'EM_ANDAMENTO') dcEditar(parseInt(editId));
+                else $('#modalNovoDiario').modal('hide');
+            } else $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(res.msg);
         },
         error: function (xhr) { var m = 'Erro ao salvar diário.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(m); }
     });
 }
 
+/**
+ * Transição PLANEJADA→EM_ANDAMENTO (mesma regra de negócio do endpoint "status")
+ * antes de abrir o modal de edição. Sem isso, "Iniciar execução" chamava dcEditar
+ * direto com o diário ainda PLANEJADA — a seção "Registrar Nova Execução" só
+ * aparece quando o status já é EM_ANDAMENTO, então o usuário via a mensagem
+ * "use Registrar nova execução abaixo" apontando para uma seção escondida, sem
+ * nenhum jeito de lançar funcionário/despesa na primeira abertura.
+ */
+function dcIniciarExecucao(id) {
+    $.ajax({
+        url: AGRO_CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json; charset=utf-8',
+        data: JSON.stringify({ acao: 'status', iddiario: id, status: 'EM_ANDAMENTO' }),
+        success: function (res) {
+            if (res.ok) { dcCarregarLista(); dcEditar(id); }
+            else mostrarAlerta(res.msg, 'danger', '#alertPerfil');
+        },
+        error: function (xhr) { var m = 'Erro ao iniciar execução.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} mostrarAlerta(m, 'danger', '#alertPerfil'); }
+    });
+}
+
 /** Carrega um diário existente no formulário para edição. */
 function dcEditar(id) {
-    $.getJSON(CTX + '/ControllerDiarioCampo?id=' + id, function (d) {
+    $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?id=' + id, function (d) {
         dcResetForm();
+        dcTravarTipoColheita(false);   // editar um diário existente: tipo livre (não é o cadastro da Colheita)
+        dcFuncEditavel = false;
+        dcDespEditavel = false;
+        $('#btnAddFunc,#btnAddDesp').addClass('d-none');
+        // Sem lançamento anterior (ex.: diário recém-passado de PLANEJADA para Execução), a tabela
+        // de cima ficaria vazia e somente-leitura ao lado da mesma coisa em "Registrar Nova
+        // Execução" — redundante. Só mostra a tabela/aviso de cima quando há histórico para revisar.
+        var temFunc = (d.funcionarios || []).length > 0;
+        var temDesp = (d.despesas || []).length > 0;
+        $('#dcFuncHeader,#dcFuncTableWrap,#dcFuncSoNaExecucao').toggleClass('d-none', !temFunc);
+        $('#dcDespHeader,#dcDespTableWrap,#dcDespSoNaExecucao').toggleClass('d-none', !temDesp);
         $('#dcModalTitulo').text('Editar Diário ' + (d.numeroDiario || ''));
         $('#dcId').val(d.idDiario); $('#dcStatus').val(d.status); $('#dcNumero').val(d.numeroDiario);
-        $('#dcStatusSel').val(d.status === 'EM_ANDAMENTO' ? 'EM_ANDAMENTO' : 'PLANEJADA');
+        // PLANEJADA (agendamento) não tem opção neste modal — "Iniciar execução" já entra como Execução.
+        $('#dcStatusSel').val(d.status === 'CONCLUIDA' ? 'CONCLUIDA' : 'EM_ANDAMENTO');
         $('#dcData').val(d.data || ''); $('#dcTalhao').val(d.idQuadra ? String(d.idQuadra) : '');
         $('#dcCultura').val(d.idCultura ? String(d.idCultura) : '');
         $('#dcCulturaNome').val(d.culturaNome || '');
         $('#dcTipo').val(String(d.idTipoAtividade));
-        $('#dcDescricao').val(d.descricao || ''); $('#dcDataPrev').val(d.dataPrevista || '');
-        $('#dcHoraIni').val(d.horaInicio || ''); $('#dcHoraFim').val(d.horaFim || ''); $('#dcObs').val(d.observacoes || '');
+        dcAtualizarVisibilidadeInsumos();
+        $('#dcDescricao').val(d.descricao || ''); $('#dcObs').val(d.observacoes || '');
         (d.funcionarios || []).forEach(function (f) { dcAddFuncRow(f); });
         (d.maquinas || []).forEach(function (m) { dcAddMaqRow(m); });
-        (d.insumos || []).forEach(function (i) { dcAddInsRow(i); });
-        if (!(d.funcionarios || []).length) dcAddFuncRow();
+        // quantidadeDireta preenchido = foi lançado como Adubo; senão, Defensivo (dose×calda).
+        (d.insumos || []).forEach(function (i) { if (i.quantidadeDireta != null) dcAddInsRowAdu(i); else dcAddInsRowDef(i); });
+        (d.despesas || []).forEach(function (x) { dcAddDespRow(x); });
         // Responsável definido após montar as linhas (as opções vêm dos funcionários adicionados)
         dcAtualizarResponsavel();
         $('#dcResponsavel').val(d.idResponsavel ? String(d.idResponsavel) : '');
-        dcRecarregarFuncsPorData();   // filtra funcionários pela data salva (preservando os já lançados)
         dcRecalcPreview();
         dcResolverSafra();
+        if (d.status === 'EM_ANDAMENTO') dcAbrirExecucaoForm();
+        dcBuscarPrecoCaixa();   // execução em mais dias de uma Colheita usa o mesmo preço
         $('#modalNovoDiario').modal('show');
     });
 }
 
+/* ===================== EXECUÇÃO EM MÚLTIPLOS DIAS (diário já EM_ANDAMENTO) ===================== */
+
+function dcAbrirExecucaoForm() {
+    $('#dcBlocoExecucao').removeClass('d-none');
+    $('#exFuncBody,#exDespBody').empty();
+    $('#exData').val(new Date().toISOString().slice(0, 10));
+    dcOptFuncExec = '';
+    dcAddExecFuncRow();
+    dcRecarregarFuncsExec();   // lista pela presença no ponto na data da execução
+}
+
+function dcAddExecFuncRow() {
+    $('#exFuncBody').append('<tr>' +
+        '<td><select class="form-select form-select-sm ex-fpessoa">' + (dcOptFuncExec || dcOptFunc) + '</select></td>' +
+        '<td><input class="form-control form-control-sm ex-ftipo" readonly placeholder="—" style="width:90px"></td>' +
+        '<td class="dc-col-regime d-none"><select class="form-select form-select-sm ex-fregime">' +
+            '<option value="REGIME_SISTEMA">Sistema</option><option value="PRODUCAO">Produção (caixa)</option></select></td>' +
+        '<td class="dc-col-regime d-none"><input type="number" class="form-control form-control-sm ex-fprecocaixa d-none" placeholder="Preço/cx" title="Preço por caixa (regime Produção)" min="0.01" step="0.01"></td>' +
+        '<td class="dc-col-regime d-none"><input type="number" class="form-control form-control-sm ex-fcaixas d-none" placeholder="Caixas" min="0.01" step="0.01"></td>' +
+        '<td><input type="text" class="form-control form-control-sm ex-fhoras" placeholder="2h30 / 45min / 1,5" value=""></td>' +
+        '<td><input type="number" class="form-control form-control-sm ex-fvalor bg-light" readonly value="0"></td>' +
+        '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger ex-rm"><i class="fas fa-trash"></i></button></td></tr>');
+    dcAtualizarVisibilidadeColheita();
+}
+
+function dcExecRecalcPreview() {
+    $('#exFuncBody tr').each(function () {
+        var opt = $(this).find('.ex-fpessoa :selected'); if (!opt.val()) return;
+        var valor;
+        if ($(this).find('.ex-fregime').val() === 'PRODUCAO') {
+            var caixas = Number($(this).find('.ex-fcaixas').val()) || 0;
+            var precoCx = Number($(this).find('.ex-fprecocaixa').val()) || 0;
+            valor = caixas * precoCx;
+        } else {
+            var tipo = opt.data('tipo'); var ref = Number(opt.data('ref') || 0); var refExtra = Number(opt.data('refextra') || 0);
+            var horas = dcParseHoras($(this).find('.ex-fhoras').val());
+            valor = dcValorFuncionario(tipo, ref, refExtra, horas);
+        }
+        $(this).find('.ex-fvalor').val(valor.toFixed(2));
+    });
+}
+
+function dcSalvarExecucao() {
+    var iddiario = parseInt($('#dcId').val()) || 0;
+    var dataExec = $('#exData').val();
+    if (!iddiario || !dataExec) { $('#alertDiario').removeClass('d-none').addClass('alert-danger').text('Data da execução é obrigatória.'); return; }
+    var ehColheita = dcEhColheita();
+    var ehCaixa = dcEhAtividadeCaixa();   // Colheita ou Processamento
+    var funcionarios = [], caixasInvalidas = false, precoInvalido = false;
+    $('#exFuncBody tr').each(function () {
+        var id = $(this).find('.ex-fpessoa').val(); if (!id) return;
+        var regime = ehCaixa ? ($(this).find('.ex-fregime').val() || null) : null;
+        var caixas = null, precoCx = null;
+        if (ehCaixa) {
+            caixas = parseFloat($(this).find('.ex-fcaixas').val()) || 0;
+            if (caixas <= 0 && (ehColheita || regime === 'PRODUCAO')) caixasInvalidas = true;
+            if (caixas <= 0) caixas = null;
+            if (regime === 'PRODUCAO') {
+                precoCx = parseFloat($(this).find('.ex-fprecocaixa').val()) || 0;
+                if (precoCx <= 0) precoInvalido = true;
+            }
+        }
+        funcionarios.push({ idPessoa: parseInt(id), tipoFuncionario: $(this).find('.ex-ftipo').val(),
+            horasTrabalhadas: dcParseHoras($(this).find('.ex-fhoras').val()),
+            valorContratado: parseFloat($(this).find('.ex-fvalor').val()) || 0,
+            regimeTrabalho: regime, quantidadeCaixas: caixas, precoPorCaixa: precoCx });
+    });
+    if (caixasInvalidas) {
+        $('#alertDiario').removeClass('d-none').addClass('alert-danger')
+            .text(ehColheita ? 'Informe a quantidade de caixas colhidas (maior que zero) para cada funcionário.' : 'Informe a quantidade de caixas (maior que zero) para quem é pago por caixa.');
+        return;
+    }
+    if (precoInvalido) {
+        $('#alertDiario').removeClass('d-none').addClass('alert-danger')
+            .text('Para funcionários em regime de produção, informe o preço por caixa maior que zero.');
+        return;
+    }
+    var despesas = [];
+    $('#exDespBody tr').each(function () {
+        var id = $(this).find('.ex-ditem').val(); if (!id) return;
+        despesas.push({ idDespesaCusto: parseInt(id), quantidade: parseFloat($(this).find('.ex-dqtd').val()) || 1,
+            valorUnitario: parseFloat($(this).find('.ex-dvalor').val()) || 0 });
+    });
+    if (!funcionarios.length && !despesas.length) { $('#alertDiario').removeClass('d-none').addClass('alert-danger').text('Adicione ao menos um funcionário ou uma despesa para a execução.'); return; }
+    // Mesma pessoa duas vezes no dia: entre as linhas novas e as já gravadas nesta data.
+    var dupMsg = dcAvisoDuplicados($('#exFuncBody .ex-fpessoa'), $('#dcFuncBody tr[data-exec="' + dataExec + '"] .dc-fpessoa'));
+    if (dupMsg) { $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(dupMsg); return; }
+    $.ajax({
+        url: AGRO_CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json; charset=utf-8',
+        data: JSON.stringify({ acao: 'addexecucao', iddiario: iddiario, dataExecucao: dataExec, funcionarios: funcionarios, despesas: despesas }),
+        success: function (res) {
+            if (res.ok) { mostrarAlerta(res.msg, 'success', '#alertPerfil'); dcCarregarLista(); dcEditar(iddiario); }
+            else $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(res.msg);
+        },
+        error: function (xhr) { var m = 'Erro ao registrar execução.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} $('#alertDiario').removeClass('d-none').addClass('alert-danger').text(m); }
+    });
+}
+
 function dcVerDetalhe(id) {
-    $.getJSON(CTX + '/ControllerDiarioCampo?id=' + id, function (d) {
+    $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?id=' + id, function (d) {
         $('#ddNumero').text(d.numeroDiario || '');
         var h = '<div class="row g-2 mb-2">' +
-            '<div class="col-4"><small class="text-muted">Data</small><div>' + (d.data || '—') + '</div></div>' +
+            '<div class="col-4"><small class="text-muted">Data</small><div>' + formatarData(d.data) + '</div></div>' +
             '<div class="col-4"><small class="text-muted">Talhão</small><div>' + (d.quadraNome || '—') + '</div></div>' +
             '<div class="col-4"><small class="text-muted">Cultura</small><div>' + (d.culturaNome || '—') + '</div></div>' +
             '<div class="col-4"><small class="text-muted">Atividade</small><div>' + (d.tipoAtividadeNome || '—') + '</div></div>' +
@@ -4361,7 +5750,8 @@ function dcVerDetalhe(id) {
         h += '<table class="table table-sm"><tr><th>Mão de obra</th><td class="text-end">' + dcMoney(d.custoMaoObra) + '</td>' +
             '<th>Insumos</th><td class="text-end">' + dcMoney(d.custoInsumos) + '</td></tr>' +
             '<tr><th>Máquinas</th><td class="text-end">' + dcMoney(d.custoMaquinas) + '</td>' +
-            '<th>Custo Total</th><td class="text-end fw-bold">' + dcMoney(d.custoTotal) + '</td></tr></table>';
+            '<th>Despesas</th><td class="text-end">' + dcMoney(d.custoDespesas) + '</td></tr>' +
+            '<tr><th>Custo Total</th><td class="text-end fw-bold" colspan="3">' + dcMoney(d.custoTotal) + '</td></tr></table>';
         function bloco(t, arr, cols) {
             if (!arr || !arr.length) return '';
             var s = '<h6 class="fw-bold mt-2">' + t + '</h6><table class="table table-sm"><thead><tr>';
@@ -4369,22 +5759,34 @@ function dcVerDetalhe(id) {
             arr.forEach(function (o) { s += '<tr>'; cols.forEach(function (c) { s += '<td>' + c[1](o) + '</td>'; }); s += '</tr>'; });
             return s + '</tbody></table>';
         }
-        h += bloco('Funcionários', d.funcionarios, [['Nome', function (o) { return o.nomePessoa || o.idPessoa; }], ['Tipo', function (o) { return o.tipoFuncionario || ''; }], ['Função', function (o) { return o.funcaoExercida || ''; }], ['Horas', function (o) { return o.horasTrabalhadas; }], ['Custo', function (o) { return dcMoney(o.custo); }]]);
+        h += bloco('Funcionários', d.funcionarios, [['Nome', function (o) { return o.nomePessoa || o.idPessoa; }], ['Tipo', function (o) { return o.tipoFuncionario || ''; }], ['Execução', function (o) { return o.dataExecucao ? formatarData(o.dataExecucao) : ''; }], ['Regime', function (o) { return o.regimeTrabalho === 'PRODUCAO' ? 'Produção' : (o.regimeTrabalho === 'REGIME_SISTEMA' ? 'Sistema' : ''); }], ['Horas', function (o) { return o.horasTrabalhadas; }], ['Caixas', function (o) { return o.quantidadeCaixas != null ? o.quantidadeCaixas : '—'; }], ['Custo', function (o) { return dcMoney(o.custo); }]]);
         h += bloco('Máquinas', d.maquinas, [['Maquinário', function (o) { return o.nome || ''; }], ['Categoria', function (o) { return o.categoria || ''; }], ['Uso', function (o) { return (o.categoria === 'VEICULO' ? o.km + ' km' : o.horasTrabalhadas + ' h'); }], ['Custo', function (o) { return dcMoney(o.custo); }]]);
-        h += bloco('Insumos', d.insumos, [['Insumo', function (o) { return o.insumoNome || o.idInsumo; }], ['Qtd', function (o) { return o.quantidade + ' ' + (o.unidade || ''); }], ['Custo', function (o) { return dcMoney(o.custo); }], ['Baixado', function (o) { return o.baixado ? 'Sim' : 'Não'; }]]);
+        h += bloco('Insumos', d.insumos, [['Insumo', function (o) { return o.insumoNome || o.idInsumo; }], ['Dose (por L/kg)', function (o) { return o.dosePorUnidade != null ? o.dosePorUnidade : '—'; }], ['Dose Total Aplicada', function (o) { return o.doseTotalAplicada != null ? o.doseTotalAplicada : '—'; }], ['Aplicação (adubo)', function (o) {
+            if (!o.formaAplicacao) return '—';
+            var q = exibirDecimalNatural(o.qtdInformada, 3);
+            var forma = o.formaAplicacao === 'SACO' ? q + ' saco(s) de ' + Number(o.pesoSacoKg) + ' kg' : (o.formaAplicacao === 'TONELADA' ? q + ' t' : q + ' kg');
+            return forma + ' em ' + o.plantasAplicadas + ' plantas = ' + exibirDecimalNatural(o.quantidadePorPlantaKg, 3) + ' kg/planta';
+        }], ['Qtd. Total Aplicada', function (o) { return o.quantidade + ' ' + (o.unidade || ''); }], ['Custo', function (o) { return dcMoney(o.custo); }], ['Baixado', function (o) { return o.baixado ? 'Sim' : 'Não'; }]]);
+        h += bloco('Despesas', d.despesas, [['Despesa', function (o) { return o.descricao || o.idDespesaCusto; }], ['Classif.', function (o) { return o.classificacao === 'VARIAVEL' ? 'Variável' : 'Fixo'; }], ['Execução', function (o) { return o.dataExecucao ? formatarData(o.dataExecucao) : ''; }], ['Qtd', function (o) { return o.quantidade; }], ['Valor unit.', function (o) { return dcMoney(o.valorUnitario); }], ['Subtotal', function (o) { return dcMoney(o.valor); }]]);
         $('#ddCorpo').html(h);
         var podeFinalizar = (d.status === 'PLANEJADA' || d.status === 'EM_ANDAMENTO');
-        $('#btnFinalizarDiario').toggleClass('d-none', !podeFinalizar).off('click').on('click', function () { dcFinalizar(d.idDiario); });
+        var ehColheita = String(d.tipoAtividadeNome || '').toLowerCase().indexOf('colh') > -1;
+        $('#btnFinalizarDiario').toggleClass('d-none', !podeFinalizar).off('click').on('click', function () { dcFinalizar(d.idDiario, ehColheita); });
         $('#modalDetalheDiario').modal('show');
     });
 }
 
-function dcFinalizar(id) {
+/** @param ehColheita se true e der certo, pergunta se vai para Colheita e Estoque (dcPerguntarIrColheita). */
+function dcFinalizar(id, ehColheita) {
     if (!confirm('Finalizar a atividade? Isso calcula os custos e dá baixa no estoque dos insumos.')) return;
     $.ajax({
-        url: CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json',
+        url: AGRO_CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json',
         data: JSON.stringify({ acao: 'finalizar', iddiario: id }),
-        success: function (res) { $('#modalDetalheDiario').modal('hide'); mostrarAlerta(res.msg, res.ok ? 'success' : 'danger', '#alertPerfil'); dcCarregarLista(); },
+        success: function (res) {
+            // A pergunta abre depois que o modal de detalhe terminou de fechar (dois modais juntos travam o backdrop).
+            if (res.ok && ehColheita) $('#modalDetalheDiario').one('hidden.bs.modal', dcPerguntarIrColheita);
+            $('#modalDetalheDiario').modal('hide'); mostrarAlerta(res.msg, res.ok ? 'success' : 'danger', '#alertPerfil'); dcCarregarLista();
+        },
         error: function (xhr) { var m = 'Erro ao finalizar.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} mostrarAlerta(m, 'danger', '#alertPerfil'); $('#modalDetalheDiario').modal('hide'); }
     });
 }
@@ -4393,7 +5795,7 @@ function dcAddTipo() {
     var nome = prompt('Nome do novo tipo de atividade:');
     if (!nome || !nome.trim()) return;
     $.ajax({
-        url: CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json; charset=utf-8',
+        url: AGRO_CTX + '/ControllerDiarioCampo', method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'addtipoatividade', nome: nome.trim() }),
         success: function () { dcCarregarTipos(); }
     });
@@ -4404,7 +5806,7 @@ function dcAddTipo() {
 /******************************************************************************************************/
 $(document).ready(function () {
     if (!$('#tabelaMaquinas').length) return;
-    $('#tabelaMaquinas').DataTable({ language: { url: 'https://cdn.datatables.net/plug-ins/1.11.5/i18n/pt_BR.json' } });
+    $('#tabelaMaquinas').DataTable({ language: { url: DT_IDIOMA_URL } });
     mqCarregar();
     autoRefreshTabela('maquinas', mqCarregar, 15000);
     $('#mqTipo').on('change', mqToggleBlocos);
@@ -4441,7 +5843,7 @@ function mqToggleBlocos() {
 }
 function mqCarregar() {
     var t = $('#tabelaMaquinas').DataTable();
-    $.get(CTX + '/ControllerMaquina', function (lista) {
+    $.get(AGRO_CTX + '/ControllerMaquina', function (lista) {
         t.clear();  // limpa só quando os dados chegam (sem flash de tabela vazia)
         lista.forEach(function (m) {
             t.row.add([m.nome, m.tipo, m.marca || '—', m.identificacao || '—',
@@ -4461,7 +5863,7 @@ function mqNovo() {
     mqToggleBlocos(); $('#modalMaquina').modal('show');
 }
 function mqEditar(id) {
-    $.getJSON(CTX + '/ControllerMaquina?id=' + id, function (m) {
+    $.getJSON(AGRO_CTX + '/ControllerMaquina?id=' + id, function (m) {
         $('#alertaMaquina').addClass('d-none').text(''); $('#modalMaquinaTitulo').html('<i class="fas fa-pen-to-square me-2"></i>Editar Maquinário');
         $('#mqId').val(m.idMaquina); $('#mqNome').val(m.nome); $('#mqTipo').val(m.tipo);
         $('#mqMarca').val(m.marca || ''); $('#mqIdent').val(m.identificacao || '');
@@ -4478,12 +5880,12 @@ function mqSalvar() {
         depreciacaoHora: parseFloat($('#mqDeprec').val()) || 0, custoHora: parseFloat($('#mqCustoHora').val()) || 0,
         custoKm: parseFloat($('#mqCustoKm').val()) || 0, situacao: true };
     if (!data.nome) { $('#alertaMaquina').removeClass('d-none').addClass('alert-danger').text('Informe o nome.'); return; }
-    $.ajax({ url: CTX + '/ControllerMaquina', method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(data),
+    $.ajax({ url: AGRO_CTX + '/ControllerMaquina', method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(data),
         success: function (res) { if (res.ok) { $('#modalMaquina').modal('hide'); mostrarAlerta(res.msg, 'success', '#alerta'); mqCarregar(); } else $('#alertaMaquina').removeClass('d-none').addClass('alert-danger').text(res.msg); },
         error: function (xhr) { var m = 'Erro ao salvar.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} $('#alertaMaquina').removeClass('d-none').addClass('alert-danger').text(m); } });
 }
 function mqToggle(id, situacao) {
-    $.ajax({ url: CTX + '/ControllerMaquina', method: 'POST', contentType: 'application/json', data: JSON.stringify({ acao: 'delete', idMaquina: id, situacao: situacao }),
+    $.ajax({ url: AGRO_CTX + '/ControllerMaquina', method: 'POST', contentType: 'application/json', data: JSON.stringify({ acao: 'delete', idMaquina: id, situacao: situacao }),
         success: function (res) { mostrarAlerta(res.msg, 'info', '#alerta'); mqCarregar(); },
         error: function () { mostrarAlerta('Erro ao alterar situação.', 'danger', '#alerta'); } });
 }
@@ -4491,7 +5893,7 @@ function mqToggle(id, situacao) {
 /******************************************************************************************************/
 /* MÓDULO SAFRA — safra.jsp (CRUD + vínculo de talhões)                                               */
 /******************************************************************************************************/
-var sfCacheTalhoes = [], sfOptCultura = '';
+var sfCacheTalhoes = [], sfCacheAreas = [], sfOptCultura = '';
 function sfMoney(v) { return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function sfBadge(s) {
     var m = { PLANEJADA: 'bg-secondary', EM_ANDAMENTO: 'bg-info text-dark', FINALIZADA: 'bg-success' };
@@ -4500,26 +5902,26 @@ function sfBadge(s) {
 
 $(document).ready(function () {
     if (!$('#tabelaSafras').length) return;
-    $('#tabelaSafras').DataTable({ language: { url: 'https://cdn.datatables.net/plug-ins/1.11.5/i18n/pt_BR.json' } });
-    $.getJSON(CTX + '/ControllerSafra?culturas=1', function (cs) {
+    $('#tabelaSafras').DataTable({ language: { url: DT_IDIOMA_URL } });
+    $.getJSON(AGRO_CTX + '/ControllerSafra?culturas=1', function (cs) {
         sfOptCultura = '<option value="">—</option>';
         cs.forEach(function (c) { sfOptCultura += '<option value="' + c.id + '">' + c.nome + '</option>'; });
     });
-    $.getJSON(CTX + '/ControllerSafra?talhoes=1', function (ts) { sfCacheTalhoes = ts; });
+    $.getJSON(AGRO_CTX + '/ControllerSafra?talhoes=1', function (ts) { sfCacheTalhoes = ts; });
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao', function (as) { sfCacheAreas = as; });
     sfCarregar();
     autoRefreshTabela('safras', sfCarregar, 15000);
     $('#btnNovaSafra').on('click', sfNovo);
-    $('#btnAddTalhaoSafra').on('click', function () { sfAddTalhaoRow(); });
     $('#btnSalvarSafra').on('click', sfSalvar);
-    $('#sfTalhaoBody').on('click', '.sf-rm', function () { $(this).closest('tr').remove(); });
+    $('#sfArea').on('change', function () { sfRenderTalhoesPorArea(parseInt($(this).val()) || 0); });
 });
 
 function sfCarregar() {
     var t = $('#tabelaSafras').DataTable();
-    $.get(CTX + '/ControllerSafra', function (lista) {
+    $.get(AGRO_CTX + '/ControllerSafra', function (lista) {
         t.clear();  // limpa só quando os dados chegam (sem flash de tabela vazia)
         lista.forEach(function (s) {
-            var periodo = (s.dataInicial || '') + ' a ' + (s.dataFinal || '');
+            var periodo = (s.dataInicial ? formatarData(s.dataInicial) : '') + ' a ' + (s.dataFinal ? formatarData(s.dataFinal) : '');
             var acoes = '<a class="btn-acao btn-acao-editar" title="Editar" href="#" onclick="sfEditar(' + s.idSafra + ');return false;"><i class="fas fa-pen-to-square"></i></a> ' +
                 '<a class="btn-acao" title="Resumo financeiro" href="' + CTX + '/view/admin/resumoSafra.jsp?id=' + s.idSafra + '"><i class="fas fa-chart-pie"></i></a>';
             t.row.add([s.nome, s.culturaNome || '—', periodo, sfBadge(s.status),
@@ -4528,55 +5930,64 @@ function sfCarregar() {
     });
 }
 
-function sfTalhaoOpts() {
+function sfOptAreas() {
     var o = '<option value="">Selecione</option>';
-    sfCacheTalhoes.forEach(function (q) { o += '<option value="' + q.idQuadra + '" data-area="' + (q.areaHa || 0) + '">' + q.area + ' / ' + q.nome + ' (' + q.numeroPlantas + ' pl, ' + Number(q.areaHa || 0) + ' ha)</option>'; });
+    sfCacheAreas.forEach(function (a) { o += '<option value="' + a.idAreaProducao + '">' + a.PropriedadeAreaProducao + '</option>'; });
     return o;
 }
-function sfAddTalhaoRow(t) {
-    $('#sfTalhaoBody').append('<tr>' +
-        '<td><select class="form-select form-select-sm sf-tq">' + sfTalhaoOpts() + '</select></td>' +
-        '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm sf-tarea" value="0"></td>' +
-        '<td class="text-center"><button type="button" class="btn btn-sm btn-outline-danger sf-rm"><i class="fas fa-trash"></i></button></td></tr>');
-    if (t) {
-        var $tr = $('#sfTalhaoBody tr:last');
-        $tr.find('.sf-tq').val(String(t.idQuadra)); $tr.find('.sf-tarea').val(t.areaDestinadaHa || 0);
-    }
+/** Preenche a tabela de talhões com TODAS as quadras da área escolhida (auto), sem seleção manual.
+ *  existentes: mapa idQuadra -> areaDestinadaHa, para pré-preencher em modo edição. */
+function sfRenderTalhoesPorArea(idArea, existentes) {
+    existentes = existentes || {};
+    var qs = sfCacheTalhoes.filter(function (q) { return q.idAreaProducao === idArea; });
+    var $b = $('#sfTalhaoBody').empty();
+    if (!idArea) { $b.append('<tr><td colspan="2" class="text-center text-muted py-2">Selecione uma Área de Produção acima.</td></tr>'); return; }
+    if (!qs.length) { $b.append('<tr><td colspan="2" class="text-center text-muted py-2">Esta área não tem talhões cadastrados.</td></tr>'); return; }
+    qs.forEach(function (q) {
+        var areaDest = existentes[q.idQuadra] != null ? existentes[q.idQuadra] : (q.areaHa || 0);
+        $b.append('<tr><td><input type="hidden" class="sf-tq" value="' + q.idQuadra + '">' + q.nome +
+            ' <span class="text-muted small">(' + q.numeroPlantas + ' pl, ' + Number(q.areaHa || 0) + ' ha reais)</span></td>' +
+            '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm sf-tarea" value="' + areaDest + '"></td></tr>');
+    });
 }
 
 function sfNovo() {
-    if (!sfCacheTalhoes.length) {
-        preReqAlerta('#alerta', 'Para cadastrar uma Safra é preciso ter <strong>talhões</strong> cadastrados (Área de Produção → talhões).',
+    if (!sfCacheAreas.length) {
+        preReqAlerta('#alerta', 'Para cadastrar uma Safra é preciso ter <strong>Área de Produção</strong> cadastrada.',
             CTX + '/view/admin/areaproducao.jsp', 'Ir para Área de Produção');
         return;
     }
     $('#alertaSafra').addClass('d-none').text(''); $('#modalSafraTitulo').html('<i class="fas fa-seedling me-2"></i>Nova Safra');
-    $('#sfId,#sfNome').val(''); $('#sfCultura').html(sfOptCultura);
+    $('#sfId,#sfNome').val(''); $('#sfCultura').html(sfOptCultura); $('#sfArea').html(sfOptAreas());
     $('#sfStatus').val('PLANEJADA'); $('#sfUnidade').val('SACA');
     $('#sfDataIni,#sfDataFim').val(''); $('#sfEstimativa,#sfDespFixas').val('0');
-    $('#sfTalhaoBody').empty(); sfAddTalhaoRow();
+    sfRenderTalhoesPorArea(0);
     $('#modalSafra').modal('show');
 }
 function sfEditar(id) {
-    $.getJSON(CTX + '/ControllerSafra?id=' + id, function (s) {
+    $.getJSON(AGRO_CTX + '/ControllerSafra?id=' + id, function (s) {
         $('#alertaSafra').addClass('d-none').text(''); $('#modalSafraTitulo').html('<i class="fas fa-pen-to-square me-2"></i>Editar Safra');
-        $('#sfCultura').html(sfOptCultura);
+        $('#sfCultura').html(sfOptCultura); $('#sfArea').html(sfOptAreas());
         $('#sfId').val(s.idSafra); $('#sfNome').val(s.nome);
         $('#sfCultura').val(s.idCulturaPrincipal ? String(s.idCulturaPrincipal) : '');
+        $('#sfArea').val(s.idAreaProducao ? String(s.idAreaProducao) : '');
         $('#sfStatus').val(s.status); $('#sfUnidade').val(s.unidadeProducao || 'SACA');
         $('#sfDataIni').val(s.dataInicial || ''); $('#sfDataFim').val(s.dataFinal || '');
         $('#sfEstimativa').val(s.estimativaProducao || 0); $('#sfDespFixas').val(s.despesasFixas || 0);
-        $('#sfTalhaoBody').empty();
-        (s.talhoes || []).forEach(function (t) { sfAddTalhaoRow(t); });
-        if (!(s.talhoes || []).length) sfAddTalhaoRow();
+        var existentes = {};
+        (s.talhoes || []).forEach(function (t) { existentes[t.idQuadra] = t.areaDestinadaHa || 0; });
+        sfRenderTalhoesPorArea(s.idAreaProducao || 0, existentes);
         $('#modalSafra').modal('show');
     });
 }
 function sfSalvar() {
+    // Limpa o erro da tentativa anterior; os campos digitados ficam como estão.
+    $('#alertaSafra').addClass('d-none').removeClass('alert-danger').text('');
     var talhoes = [], invalido = false;
     $('#sfTalhaoBody tr').each(function () {
         var idq = $(this).find('.sf-tq').val(); if (!idq) return;
-        var areaMax = parseFloat($(this).find('.sf-tq :selected').data('area')) || 0;
+        var q = sfCacheTalhoes.filter(function (x) { return String(x.idQuadra) === String(idq); })[0];
+        var areaMax = q ? Number(q.areaHa || 0) : 0;
         var area = parseFloat($(this).find('.sf-tarea').val()) || 0;
         if (areaMax > 0 && area > areaMax) invalido = true;
         talhoes.push({ idQuadra: parseInt(idq), areaDestinadaHa: area });
@@ -4586,16 +5997,24 @@ function sfSalvar() {
     var payload = {
         acao: id ? 'update' : 'create', idSafra: id ? parseInt(id) : 0,
         nome: $('#sfNome').val().trim(),
+        idAreaProducao: parseInt($('#sfArea').val()) || null,
         idCulturaPrincipal: $('#sfCultura').val() ? parseInt($('#sfCultura').val()) : null,
         dataInicial: $('#sfDataIni').val() || null, dataFinal: $('#sfDataFim').val() || null,
         status: $('#sfStatus').val(), estimativaProducao: parseFloat($('#sfEstimativa').val()) || 0,
         unidadeProducao: $('#sfUnidade').val(), despesasFixas: parseFloat($('#sfDespFixas').val()) || 0,
         talhoes: talhoes
     };
-    if (!payload.nome || !payload.dataInicial || !payload.dataFinal) { $('#alertaSafra').removeClass('d-none').addClass('alert-danger').text('Nome e datas são obrigatórios.'); return; }
-    $.ajax({ url: CTX + '/ControllerSafra', method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(payload),
+    if (!payload.nome || !payload.idAreaProducao || !payload.dataInicial || !payload.dataFinal) {
+        $('#alertaSafra').removeClass('d-none').addClass('alert-danger').text('Nome, Área de Produção e datas são obrigatórios.'); return;
+    }
+    $.ajax({ url: AGRO_CTX + '/ControllerSafra', method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(payload),
         success: function (res) { if (res.ok) { $('#modalSafra').modal('hide'); mostrarAlerta(res.msg, 'success', '#alerta'); sfCarregar(); } else $('#alertaSafra').removeClass('d-none').addClass('alert-danger').text(res.msg); },
-        error: function (xhr) { var m = 'Erro ao salvar safra.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} $('#alertaSafra').removeClass('d-none').addClass('alert-danger').text(m); } });
+        error: function (xhr) {
+            // Ex.: sobreposição de talhão (400) — o modal continua aberto com o que foi digitado.
+            var m = 'Erro ao salvar safra.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {}
+            var $a = $('#alertaSafra').removeClass('d-none').addClass('alert-danger').text(m);
+            try { $a[0].scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+        } });
 }
 
 /******************************************************************************************************/
@@ -4604,12 +6023,12 @@ function sfSalvar() {
 $(document).ready(function () {
     if (!$('#resumoSafra').length) return;
     var id = new URLSearchParams(window.location.search).get('id');
-    $.getJSON(CTX + '/ControllerSafra?resumo=' + id, function (r) {
+    $.getJSON(AGRO_CTX + '/ControllerSafra?resumo=' + id, function (r) {
         if (!r || !r.safra) return;
         var s = r.safra;
         $('#rsNome').text(s.nome || ''); $('#rsStatus').html(sfBadge(s.status));
         $('#rsCultura').text(s.culturaNome || '—');
-        $('#rsPeriodo').text((s.dataInicial || '') + ' a ' + (s.dataFinal || ''));
+        $('#rsPeriodo').text((s.dataInicial ? formatarData(s.dataInicial) : '') + ' a ' + (s.dataFinal ? formatarData(s.dataFinal) : ''));
         $('#rsUnidade').text(s.unidadeProducao === 'TONELADA' ? 'Tonelada' : 'Saca');
         $('#rsAtiv').text(r.qtdAtividades); $('#rsPlantas').text(Number(r.totalPlantas || 0).toLocaleString('pt-BR'));
         $('#rsArea').text(Number(r.totalAreaHa || 0).toLocaleString('pt-BR'));
@@ -4618,24 +6037,124 @@ $(document).ready(function () {
         $('#rsPorHa').text(sfMoney(r.custoPorHa)); $('#rsPorSaca').text(sfMoney(r.custoPorUnidade));
         $('#rsIns').text(sfMoney(r.custoInsumos)); $('#rsMaq').text(sfMoney(r.custoMaquinas));
         $('#rsMo').text(sfMoney(r.custoMaoObra)); $('#rsFix').text(sfMoney(r.despesasFixas));
+        $('#rsDesp').text(sfMoney(r.custoDespesas));
         $('#rsPctIns').text((r.pctInsumos || 0) + '%'); $('#rsPctMaq').text((r.pctMaquinas || 0) + '%');
         $('#rsPctMo').text((r.pctMaoObra || 0) + '%'); $('#rsPctFix').text((r.pctDespesasFixas || 0) + '%');
+        $('#rsPctDesp').text((r.pctDespesas || 0) + '%');
         $('#rsTotalFoot').text(sfMoney(r.custoTotal));
         var barra = '';
         barra += '<div class="progress-bar bg-primary" style="width:' + (r.pctInsumos || 0) + '%" title="Insumos"></div>';
         barra += '<div class="progress-bar bg-secondary" style="width:' + (r.pctMaquinas || 0) + '%" title="Maquinário"></div>';
         barra += '<div class="progress-bar bg-success" style="width:' + (r.pctMaoObra || 0) + '%" title="Mão de obra"></div>';
+        barra += '<div class="progress-bar bg-info" style="width:' + (r.pctDespesas || 0) + '%" title="Despesas de execução"></div>';
         barra += '<div class="progress-bar bg-warning" style="width:' + (r.pctDespesasFixas || 0) + '%" title="Despesas fixas"></div>';
         $('#rsBarra').html(barra);
-        var $b = $('#rsRateioBody').empty();
-        if (!(r.rateio || []).length) $b.append('<tr><td colspan="5" class="text-center text-muted py-2">Sem talhões.</td></tr>');
-        (r.rateio || []).forEach(function (x) {
-            $b.append('<tr><td>' + x.talhao + '</td><td class="text-end">' + Number(x.numeroPlantas).toLocaleString('pt-BR') +
-                '</td><td class="text-end">' + x.participacaoPct + '%</td><td class="text-end">' + sfMoney(x.custoRateado) +
-                '</td><td class="text-end">' + sfMoney(x.custoReal) + '</td></tr>');
-        });
+        rsCacheRateio = r.rateio || [];
+        var alimentos = [], vistos = {};
+        rsCacheRateio.forEach(function (x) { if (x.alimento && !vistos[x.alimento]) { vistos[x.alimento] = true; alimentos.push(x.alimento); } });
+        var optsAlim = '<option value="">Todos</option>';
+        alimentos.sort().forEach(function (a) { optsAlim += '<option value="' + rsEsc(a) + '">' + rsEsc(a) + '</option>'; });
+        $('#rsFiltroAlimento').html(optsAlim);
+        // Sem despesas fixas os totais das duas colunas coincidem — a frase sobre a diferença só aparece quando há fixas.
+        $('#rsRateioNota').text((Number(r.despesasFixas) > 0
+            ? 'O custo dividido inclui as Despesas Fixas da safra (' + sfMoney(r.despesasFixas) +
+              '), que não são lançadas por quadra; por isso os totais das colunas não coincidem. '
+            : '') + 'Só atividades concluídas entram no custo.');
+        rsRenderReceitas(r);
+        rsRenderRateio();
     });
+    $('#rsFiltroAlimento').off('change').on('change', rsRenderRateio);
 });
+
+var rsCacheRateio = [];
+
+/** Renderiza a tabela de rateio por talhão, filtrando por alimento quando selecionado. */
+function rsRenderRateio() {
+    var filtro = $('#rsFiltroAlimento').val();
+    var lista = filtro ? rsCacheRateio.filter(function (x) { return x.alimento === filtro; }) : rsCacheRateio;
+    var $b = $('#rsRateioBody').empty();
+    if (!lista.length) $b.append('<tr><td colspan="9" class="text-center text-muted py-2">Sem talhões.</td></tr>');
+    var totalRateado = 0, totalReal = 0, totalDif = 0, totalPendQtd = 0, totalPendValor = 0;
+    var totalRec = 0, totalRes = 0, temVenda = false;
+    lista.forEach(function (x) {
+        var rateado = Number(x.custoRateado) || 0, real = Number(x.custoReal) || 0;
+        var qtdPend = Number(x.qtdPendentes) || 0, valPend = Number(x.valorPendente) || 0;
+        totalRateado += rateado; totalReal += real; totalPendQtd += qtdPend; totalPendValor += valPend;
+        var badge = qtdPend > 0
+            ? ' <span class="badge bg-warning text-dark" title="Atividades planejadas/em andamento: só entram no custo depois de finalizadas no Diário de Campo.">' +
+              qtdPend + ' em andamento (' + sfMoney(valPend) + ')</span>'
+            : '';
+        var semLanc = real === 0 && qtdPend === 0;
+        var celReal = semLanc ? '<span class="text-muted fst-italic small">Sem lançamentos</span>' : sfMoney(real) + badge;
+        var celDif = '';
+        if (real === 0 && qtdPend > 0) {
+            // Nada concluído ainda, só atividades em andamento: a diferença não diz nada (não é economia).
+            celDif = '<span class="text-muted" title="Ainda não há atividade concluída: a diferença só faz sentido depois de finalizar as atividades no Diário.">—</span>';
+        } else if (!semLanc) {
+            var dif = real - rateado; totalDif += dif;
+            celDif = '<span class="' + rsClasseDif(dif) + '">' + sfMoney(dif) + '</span>';
+        }
+        $b.append('<tr><td>' + rsEsc(x.talhao) + '</td><td>' + rsEsc(x.alimento || '—') + '</td><td class="text-end">' + Number(x.numeroPlantas).toLocaleString('pt-BR') +
+            '</td><td class="text-end">' + rsEsc(x.participacaoPct) + '%</td><td class="text-end">' + sfMoney(rateado) +
+            '</td><td class="text-end">' + celReal + '</td><td class="text-end">' + celDif + '</td>' + rsCelulasReceita(x) + '</tr>');
+        if ((Number(x.qtdRomaneios) || 0) > 0) {
+            temVenda = true; totalRec += Number(x.receitaLiquida) || 0; totalRes += Number(x.resultadoTalhao) || 0;
+        }
+    });
+    $('#rsFiltroRecTotal').html(temVenda ? sfMoney(totalRec) : '<span class="text-muted">—</span>');
+    $('#rsFiltroResTotal').html(temVenda ? '<span class="' + rsClasseRes(totalRes) + '">' + sfMoney(totalRes) + '</span>' : '<span class="text-muted">—</span>')
+        .attr('title', 'Soma dos talhões com venda registrada.');
+    $('#rsFiltroRateadoTotal').text(sfMoney(totalRateado));
+    $('#rsFiltroRealTotal').text(sfMoney(totalReal));
+    $('#rsFiltroDifTotal').html('<span class="' + rsClasseDif(totalDif) + '">' + sfMoney(totalDif) + '</span>')
+        .attr('title', 'Soma das diferenças dos talhões com custo lançado (exclui "Sem lançamentos" e os que só têm atividades em andamento).');
+    $('#rsFiltroPendRow').toggleClass('d-none', totalPendQtd === 0);
+    $('#rsFiltroPendTotal').text('Pendente (fora do custo): ' + totalPendQtd + ' atividade(s) em andamento/planejada(s), ' + sfMoney(totalPendValor));
+}
+
+/** Colunas Receita líquida e Resultado de um talhão; "—" quando o talhão não tem venda. */
+function rsCelulasReceita(x) {
+    if (!((Number(x.qtdRomaneios) || 0) > 0))
+        return '<td class="text-end text-muted" title="Sem venda registrada para este talhão.">—</td><td class="text-end text-muted">—</td>';
+    var res = Number(x.resultadoTalhao) || 0;
+    return '<td class="text-end" title="' + x.qtdRomaneios + ' romaneio(s)">' + sfMoney(x.receitaLiquida) + '</td>' +
+        '<td class="text-end"><span class="' + rsClasseRes(res) + '">' + sfMoney(res) + '</span></td>';
+}
+
+/** Seção "Receitas (Romaneios)": cards, margem e "a receber"; sem vendas, só o aviso. */
+function rsRenderReceitas(r) {
+    var qtd = Number(r.qtdRomaneios) || 0;
+    $('#rsRecVazio').toggleClass('d-none', qtd > 0);
+    $('#rsRecConteudo').toggleClass('d-none', qtd === 0);
+    if (qtd === 0) { $('#rsRecInfo').text(''); return; }
+    $('#rsRecInfo').text(qtd + ' romaneio(s) · ' + Number(r.caixasVendidas || 0).toLocaleString('pt-BR') + ' caixa(s) vendidas');
+    $('#rsRecBruta').text(sfMoney(r.receitaBruta));
+    $('#rsRecDesp').text(sfMoney(r.despesasVenda));
+    $('#rsRecLiq').text(sfMoney(r.receitaLiquida));
+    var res = Number(r.resultado) || 0;
+    $('#rsRecResultado').text(sfMoney(res)).removeClass('text-success text-danger').addClass(rsClasseRes(res));
+    $('#rsRecMargem').text('(margem ' + Number(r.margemPct || 0).toLocaleString('pt-BR') + '%)')
+        .removeClass('text-success text-danger').addClass(rsClasseRes(res));
+    var aReceber = Number(r.aReceber) || 0;
+    var semTalhao = Number(r.receitaLiquidaSemTalhao) || 0;
+    $('#rsRecReceber').html(
+        (aReceber > 0
+            ? '<i class="fas fa-clock text-warning me-1"></i>A receber: <strong>' + sfMoney(aReceber) + '</strong> (recebido ' + sfMoney(r.recebido) + ')'
+            : '<i class="fas fa-check text-success me-1"></i>Tudo recebido (' + sfMoney(r.recebido) + ')') +
+        (semTalhao !== 0 ? '<br><span class="text-muted">' + sfMoney(semTalhao) + ' de receita líquida em romaneios sem talhão da safra: entra no total, não no rateio.</span>' : ''));
+}
+
+/** Resultado: verde quando é lucro (positivo), vermelho quando é prejuízo (negativo). */
+function rsClasseRes(v) { return v > 0 ? 'text-success' : (v < 0 ? 'text-danger' : ''); }
+
+/** Verde quando gastou menos que a sua parte (negativo), vermelho quando mais (positivo). */
+function rsClasseDif(v) { return v < 0 ? 'text-success' : (v > 0 ? 'text-danger' : ''); }
+
+/** Escapa texto vindo do banco antes de montar HTML. */
+function rsEsc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 /**
  * Exibe um aviso de pré-requisito (módulo dependente sem dados) num container de
@@ -4658,7 +6177,7 @@ $(document).ready(function () {
     if (!$('#tabelaFolha').length) return;
 
     tabelaFolha = $('#tabelaFolha').DataTable({
-        language: { url: 'https://cdn.datatables.net/plug-ins/1.11.5/i18n/pt_BR.json' },
+        language: { url: DT_IDIOMA_URL },
         paging: false
     });
 
@@ -4667,7 +6186,7 @@ $(document).ready(function () {
     $('#periodoVer').val(mesAtual);
 
     // Pré-requisito: a Folha depende de Funcionários cadastrados.
-    $.getJSON(CTX + '/ControllerFuncionario', function (fs) {
+    $.getJSON(AGRO_CTX + '/ControllerFuncionario', function (fs) {
         if (!(fs || []).length) {
             preReqAlerta('#alertPage', 'Para gerar a Folha de Pagamento é preciso ter <strong>Funcionários</strong> cadastrados.',
                 CTX + '/view/admin/ColaboCadastro.jsp', 'Cadastrar Funcionário');
@@ -4690,7 +6209,7 @@ function gerarFolha() {
     let btn = $('#btnGerarFolha');
     btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Gerando...');
     $.ajax({
-        url: CTX + '/ControleColaborador',
+        url: AGRO_CTX + '/ControleColaborador',
         method: 'POST', contentType: 'application/json',
         data: JSON.stringify({ acao: 'gerarfolha', periodo: periodo }),
         success: function (res) {
@@ -4708,7 +6227,7 @@ function gerarFolha() {
 /** Consulta o ControleColaborador e popula o DataTable #tabelaFolha com os lançamentos do período. Usado em: folhapagamento.jsp */
 function verFolha(periodo) {
     if (!periodo) return;
-    $.get(CTX + '/ControleColaborador?periodo=' + periodo, function (dados) {
+    $.get(AGRO_CTX + '/ControleColaborador?periodo=' + periodo, function (dados) {
         tabelaFolha.clear();
         let total = 0;
         dados.forEach(function (fp) {
@@ -4730,7 +6249,7 @@ function verFolha(periodo) {
 function folhaExportar(tipo) {
     let periodo = $('#periodoVer').val();
     if (!periodo) { mostrarAlerta('Selecione o período para exportar.', 'warning', '#alertPage'); return; }
-    window.location.href = CTX + '/RelatorioExportServlet?tipo=' + tipo + '&modulo=folhapagamento&periodo=' + periodo;
+    window.location.href = AGRO_CTX + '/RelatorioExportServlet?tipo=' + tipo + '&modulo=folhapagamento&periodo=' + periodo;
 }
 
 /* ========== pontoeletronico.jsp ========== */
@@ -4767,7 +6286,7 @@ const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 /** Popula o select #selFuncionario com todos os funcionários ativos. Usado em: pontoeletronico.jsp */
 function pontoCFuncionarios() {
-    $.get(CTX + '/ControllerPontoEletronico?tipo=funcionarios', function (lista) {
+    $.get(AGRO_CTX + '/ControllerPontoEletronico?tipo=funcionarios', function (lista) {
         if (!(lista || []).length) {
             preReqAlerta('#alerta', 'Para usar o Ponto Eletrônico é preciso ter ao menos um <strong>Funcionário</strong> cadastrado.',
                 CTX + '/view/admin/ColaboCadastro.jsp', 'Cadastrar Funcionário');
@@ -4799,7 +6318,7 @@ function buscar() {
 
 /** Busca o espelho de ponto do funcionário no período e popula a tabela #corpoEspelho. Usado em: pontoeletronico.jsp */
 function carregarEspelho(id, periodo) {
-    $.get(CTX + '/ControllerPontoEletronico?tipo=pontos&idfuncionario=' + id + '&periodo=' + periodo, function (lista) {
+    $.get(AGRO_CTX + '/ControllerPontoEletronico?tipo=pontos&idfuncionario=' + id + '&periodo=' + periodo, function (lista) {
         const tbody = $('#corpoEspelho').empty();
         let totMin = 0, totExt = 0;
         if (!lista.length) {
@@ -4837,7 +6356,7 @@ function carregarEspelho(id, periodo) {
 
 /** Busca e exibe as marcações do funcionário no dia de hoje no painel #pontoHoje. Usado em: pontoeletronico.jsp */
 function carregarPontoHoje(id) {
-    $.get(CTX + '/ControllerPontoEletronico?tipo=pontos&idfuncionario=' + id + '&periodo=' + getPeriodo(), function (lista) {
+    $.get(AGRO_CTX + '/ControllerPontoEletronico?tipo=pontos&idfuncionario=' + id + '&periodo=' + getPeriodo(), function (lista) {
         const hoje = new Date().toISOString().slice(0, 10);
         const reg  = lista.find(r => r.dataRegistro === hoje);
         const div  = $('#pontoHoje');
@@ -4857,7 +6376,7 @@ function carregarPontoHoje(id) {
 
 /** Busca as faltas do funcionário no período e popula a tabela #corpoFaltas. Usado em: pontoeletronico.jsp */
 function carregarFaltas(id, periodo) {
-    $.get(CTX + '/ControllerPontoEletronico?tipo=faltas&idfuncionario=' + id + '&periodo=' + periodo, function (lista) {
+    $.get(AGRO_CTX + '/ControllerPontoEletronico?tipo=faltas&idfuncionario=' + id + '&periodo=' + periodo, function (lista) {
         const tbody = $('#corpoFaltas').empty();
         if (!lista.length) {
             tbody.html('<tr><td colspan="4" class="text-center text-muted">Nenhuma falta.</td></tr>');
@@ -4883,7 +6402,7 @@ function carregarFaltas(id, periodo) {
 
 /** Busca os vales do funcionário no período e popula a tabela #corpoVales com total acumulado. Usado em: pontoeletronico.jsp */
 function carregarVales(id, periodo) {
-    $.get(CTX + '/ControllerPontoEletronico?tipo=vales&idfuncionario=' + id + '&periodo=' + periodo, function (lista) {
+    $.get(AGRO_CTX + '/ControllerPontoEletronico?tipo=vales&idfuncionario=' + id + '&periodo=' + periodo, function (lista) {
         const tbody = $('#corpoVales').empty();
         if (!lista.length) {
             tbody.html('<tr><td colspan="4" class="text-center text-muted">Nenhum vale.</td></tr>');
@@ -5014,7 +6533,7 @@ function preencherFechamento(f) {
 /** Função central de envio AJAX para ControllerPontoEletronico; chama onOk em sucesso ou onFail em erro de rede. Usado em: pontoeletronico.jsp */
 function pontoPost(payload, onOk, onFail) {
     $.ajax({
-        url: CTX + '/ControllerPontoEletronico',
+        url: AGRO_CTX + '/ControllerPontoEletronico',
         method: 'POST', contentType: 'application/json',
         data: JSON.stringify(payload),
         success: function (res) {
@@ -5056,7 +6575,7 @@ if (typeof insumosCache === "undefined") { var insumosCache = []; }
 const UNIDADES_POR_GRANDEZA = {
     MASSA:      [["G", "Grama (g)"], ["KG", "Quilograma (kg)"], ["T", "Tonelada (t)"]],
     CAPACIDADE: [["ML", "Mililitro (ml)"], ["L", "Litro (L)"]],
-    UNIDADE:    [["UN", "Unidade (un)"]]
+    UNIDADE:    [["UN", "Unidade (un)"], ["CX", "Caixa (cx)"]]
 };
 
 /** Formata quantidade (até 3 casas, sem zeros à toa). */
@@ -5064,6 +6583,7 @@ function fmtQtd(v) {
     return Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 }
 function badgeCategoriaInsumo(cat) {
+    if (cat === "EMBALAGEM") return '<span class="badge bg-warning text-dark">Embalagem</span>';   // V34 (módulo Embalagem)
     return (cat === "ADUBO")
         ? '<span class="badge bg-success">Adubo</span>'
         : '<span class="badge bg-primary">Defensivo</span>';
@@ -5072,7 +6592,7 @@ function badgeCategoriaInsumo(cat) {
 /** Recarrega a DataTable de insumos aplicando o filtro de categoria. */
 function CarregarInsumos() {
     const cat = $("#filtroCategoria").val() || "";
-    const url = "/agro/ControllerInsumo" + (cat ? "?categoria=" + cat : "");
+    const url = AGRO_CTX + "/ControllerInsumo" + (cat ? "?categoria=" + cat : "");
     // Já inicializada: atualiza a URL (filtro categoria) e recarrega sem destruir.
     if ($.fn.DataTable.isDataTable('#tabelaInsumos')) {
         $('#tabelaInsumos').DataTable().ajax.url(url).load(null, false);
@@ -5093,6 +6613,7 @@ function CarregarInsumos() {
                 }
             },
             { "data": "precoMedio", "className": "text-end", "render": function (v) { return "R$ " + formatBRLnum(v); } },
+            { "data": "valorTotal", "className": "text-end", "render": function (v) { return "R$ " + formatBRLnum(v); } },
             { "data": null, "className": "text-end", "render": function (row) { return fmtQtd(row.estoqueMinimo) + " " + (row.unidade || ""); } },
             {
                 "data": "situacao", "render": function (v) {
@@ -5108,18 +6629,42 @@ function CarregarInsumos() {
                 }
             }
         ],
-        "language": { "url": 'https://cdn.datatables.net/plug-ins/2.1.6/i18n/pt-BR.json' }
+        "language": { "url": DT_IDIOMA_URL }
     });
 }
 
 /** Cards de resumo do estoque. */
 function carregarResumoEstoque() {
-    $.getJSON("/agro/ControllerInsumo?acao=dados", function (d) {
+    $.getJSON(AGRO_CTX + "/ControllerInsumo?acao=dados", function (d) {
         $("#cardTotalInsumos").text(d.total);
         $("#cardAbaixoMinimo").text(d.abaixoMinimo);
         $("#cardValorEstoque").text("R$ " + formatBRLnum(d.valorEstoque));
     });
 }
+
+/** Adubo de massa usa o select de saco padrão (5/10/25/50 kg) no lugar do peso livre. */
+function insUsaSacoAdubo() { return $("#insCategoria").val() === "ADUBO" && $("#insGrandeza").val() === "MASSA"; }
+
+function insAtualizarCampoSaco() {
+    const adubo = insUsaSacoAdubo();
+    $("#insSacoAdubo,#insSacoAduboHint").toggleClass("d-none", !adubo);
+    $("#insPesoEmbalagem").toggleClass("d-none", adubo);
+}
+
+/** Seleciona o saco (em kg); um peso fora do padrão de cadastro antigo vira uma opção extra. */
+function insSetSacoAdubo(kg) {
+    const $s = $("#insSacoAdubo");
+    $s.find("option.ins-saco-legado").remove();
+    if (!kg) { $s.val(""); return; }
+    const v = String(Math.round(kg * 1000) / 1000);
+    if (!$s.find('option[value="' + v + '"]').length)
+        $s.append('<option class="ins-saco-legado" value="' + v + '">Saco de ' + exibirDecimalNatural(kg, 3) + ' kg (cadastro antigo)</option>');
+    $s.val(v);
+}
+
+/** Conversões de massa entre kg e a unidade do insumo (G/KG/T). */
+function insKgParaUnidade(kg, un) { return un === "T" ? kg / 1000 : (un === "G" ? kg * 1000 : kg); }
+function insUnidadeParaKg(v, un) { return un === "T" ? v * 1000 : (un === "G" ? v / 1000 : v); }
 
 /** Preenche o select de unidades conforme a grandeza. */
 function popularUnidades(grandeza, selecionada) {
@@ -5132,7 +6677,7 @@ function popularUnidades(grandeza, selecionada) {
 
 /** Carrega os parceiros tipo insumo num select. cb(lista) é chamado após carregar. */
 function carregarFornecedoresInsumo(selectId, incluirVazio, cb) {
-    $.getJSON("/agro/ControllerInsumo?acao=fornecedores", function (lista) {
+    $.getJSON(AGRO_CTX + "/ControllerInsumo?acao=fornecedores", function (lista) {
         lista = lista || [];
         const $s = $("#" + selectId).empty();
         if (incluirVazio) $s.append('<option value="">— nenhum —</option>');
@@ -5150,6 +6695,9 @@ function abrirModalNovoInsumo() {
     $("#insGrandeza").val("MASSA");
     popularUnidades("MASSA");
     $("#insMinimo").val("0");
+    $("#insPesoEmbalagem").val("");
+    insSetSacoAdubo(null);
+    insAtualizarCampoSaco();
     carregarFornecedoresInsumo("insFornecedor", true, dcAtualizarHintFornecedor);
     $("#modalInsumo").modal("show");
 }
@@ -5162,13 +6710,16 @@ function dcAtualizarHintFornecedor(lista) {
 function abrirModalEditarInsumo(id) {
     $("#alertaInsumo").addClass("d-none").text("");
     $("#modalInsumoTitulo").html('<i class="fas fa-pen-to-square me-2"></i>Editar Insumo');
-    $.getJSON("/agro/ControllerInsumo?id=" + id, function (i) {
+    $.getJSON(AGRO_CTX + "/ControllerInsumo?id=" + id, function (i) {
         $("#insId").val(i.idInsumo);
         $("#insNome").val(i.nome);
         $("#insCategoria").val(i.categoria);
         $("#insGrandeza").val(i.grandeza);
         popularUnidades(i.grandeza, i.unidade);
-        $("#insMinimo").val(i.estoqueMinimo);
+        $("#insMinimo").val(exibirDecimalNatural(i.estoqueMinimo, 3));
+        $("#insPesoEmbalagem").val(i.pesoEmbalagem != null ? exibirDecimalNatural(i.pesoEmbalagem, 3) : "");
+        insSetSacoAdubo(i.pesoEmbalagem != null ? insUnidadeParaKg(Number(i.pesoEmbalagem), i.unidade) : null);
+        insAtualizarCampoSaco();
         // seta o fornecedor só APÓS carregar as opções (evita corrida)
         carregarFornecedoresInsumo("insFornecedor", true, function (lista) {
             dcAtualizarHintFornecedor(lista);
@@ -5187,13 +6738,16 @@ function salvarInsumo() {
         categoria: $("#insCategoria").val(),
         grandeza: $("#insGrandeza").val(),
         unidade: $("#insUnidade").val(),
-        estoqueMinimo: parseFloat($("#insMinimo").val() || "0"),
+        estoqueMinimo: lerDecimalBR($("#insMinimo").val()),
+        pesoEmbalagem: insUsaSacoAdubo()
+            ? ($("#insSacoAdubo").val() ? insKgParaUnidade(Number($("#insSacoAdubo").val()), $("#insUnidade").val()) : null)
+            : lerDecimalBR($("#insPesoEmbalagem").val()),
         idFornecedor: $("#insFornecedor").val() ? parseInt($("#insFornecedor").val()) : 0,
         situacao: true
     };
     if (!data.nome) { $("#alertaInsumo").removeClass("d-none").addClass("alert-danger").text("Informe o nome."); return; }
     $.ajax({
-        url: "/agro/ControllerInsumo", method: "POST", contentType: "application/json; charset=utf-8",
+        url: AGRO_CTX + "/ControllerInsumo", method: "POST", contentType: "application/json; charset=utf-8",
         data: JSON.stringify(data),
         success: function (resp) {
             $("#modalInsumo").modal("hide");
@@ -5210,7 +6764,7 @@ function salvarInsumo() {
 
 function toggleInsumo(id, situacaoAtual) {
     $.ajax({
-        url: "/agro/ControllerInsumo", method: "POST", contentType: "application/json; charset=utf-8",
+        url: AGRO_CTX + "/ControllerInsumo", method: "POST", contentType: "application/json; charset=utf-8",
         data: JSON.stringify({ acao: "delete", idInsumo: id, situacao: situacaoAtual }),
         success: function (resp) {
             mostrarAlerta(resp.msg || "Situação alterada.", "info", "#alerta");
@@ -5224,8 +6778,34 @@ function toggleInsumo(id, situacaoAtual) {
 function preencherSelectInsumos(selectId) {
     const $s = $("#" + selectId).empty();
     insumosCache.filter(i => i.situacao).forEach(function (i) {
-        $s.append(`<option value="${i.idInsumo}" data-disp="${i.quantidadeDisponivel}" data-un="${i.unidade}">${i.nome} (${i.unidade})</option>`);
+        $s.append(`<option value="${i.idInsumo}" data-disp="${i.quantidadeDisponivel}" data-un="${i.unidade}" data-embalagem="${i.pesoEmbalagem || ''}">${i.nome} (${i.unidade})</option>`);
     });
+}
+
+/** Mostra/esconde o atalho "nº de sacos" na Entrada conforme o insumo escolhido tenha peso de embalagem cadastrado. */
+function atualizarBlocoSacosEntrada() {
+    const opt = $("#entInsumo").find(":selected");
+    const peso = parseFloat(opt.data("embalagem")) || 0;
+    $("#entSacos,#entPrecoSaco").val("");
+    if (peso > 0) {
+        $("#entPesoSaco").text(fmtQtd(peso) + " " + (opt.data("un") || ""));
+        $("#entBlocoSacos").removeClass("d-none");
+    } else {
+        $("#entBlocoSacos").addClass("d-none");
+    }
+}
+
+/**
+ * Nº de sacos × peso do saco preenche a Quantidade automaticamente, e preço por saco ÷ peso do
+ * saco preenche o Preço unitário — ambos só um atalho; os dois campos continuam editáveis.
+ */
+function calcularQtdPorSacos() {
+    const opt = $("#entInsumo").find(":selected");
+    const peso = parseFloat(opt.data("embalagem")) || 0;
+    const sacos = lerDecimalBR($("#entSacos").val());
+    const precoSaco = lerDecimalBR($("#entPrecoSaco").val());
+    if (peso > 0 && sacos > 0) $("#entQtd").val(exibirDecimalNatural(peso * sacos, 3));
+    if (peso > 0 && precoSaco > 0) $("#entPreco").val(exibirDecimalBR(precoSaco / peso, 2));
 }
 
 function abrirEntrada() {
@@ -5234,7 +6814,7 @@ function abrirEntrada() {
         preReqAlerta('#alerta', 'Para registrar uma Entrada é preciso ter ao menos um <strong>Insumo</strong> cadastrado.', null);
         return;
     }
-    $.getJSON("/agro/ControllerInsumo?acao=fornecedores", function (forns) {
+    $.getJSON(AGRO_CTX + "/ControllerInsumo?acao=fornecedores", function (forns) {
         if (!(forns || []).length) {
             preReqAlerta('#alerta', 'Para registrar uma Entrada é preciso de ao menos um <strong>Parceiro do tipo Insumo</strong> (fornecedor).',
                 CTX + '/view/admin/CadastroParceiro.jsp', 'Cadastrar Parceiro');
@@ -5246,6 +6826,7 @@ function abrirEntrada() {
         forns.forEach(function (f) { $s.append('<option value="' + f.idPessoa + '">' + f.nome + '</option>'); });
         $("#entQtd").val(""); $("#entPreco").val(""); $("#entObs").val("");
         $("#entData").val(new Date().toISOString().slice(0, 10));
+        atualizarBlocoSacosEntrada();
         $("#modalEntrada").modal("show");
     });
 }
@@ -5255,14 +6836,14 @@ function salvarEntrada() {
         acao: "entrada",
         idInsumo: parseInt($("#entInsumo").val()),
         idParceiro: $("#entFornecedor").val() ? parseInt($("#entFornecedor").val()) : 0,
-        quantidade: parseFloat($("#entQtd").val() || "0"),
-        precoUnitario: parseFloat($("#entPreco").val() || "0"),
+        quantidade: lerDecimalBR($("#entQtd").val()),
+        precoUnitario: lerDecimalBR($("#entPreco").val()),
         data: $("#entData").val(),
         observacao: $("#entObs").val()
     };
     if (!data.idInsumo || data.quantidade <= 0) { $("#alertaEntrada").removeClass("d-none").addClass("alert-danger").text("Insumo e quantidade (>0) obrigatórios."); return; }
     $.ajax({
-        url: "/agro/ControllerEstoque", method: "POST", contentType: "application/json; charset=utf-8",
+        url: AGRO_CTX + "/ControllerEstoque", method: "POST", contentType: "application/json; charset=utf-8",
         data: JSON.stringify(data),
         success: function (resp) {
             $("#modalEntrada").modal("hide");
@@ -5299,13 +6880,13 @@ function salvarSaida() {
     const data = {
         acao: "saida",
         idInsumo: parseInt($("#saiInsumo").val()),
-        quantidade: parseFloat($("#saiQtd").val() || "0"),
+        quantidade: lerDecimalBR($("#saiQtd").val()),
         data: $("#saiData").val(),
         observacao: $("#saiObs").val()
     };
     if (!data.idInsumo || data.quantidade <= 0) { $("#alertaSaida").removeClass("d-none").addClass("alert-danger").text("Insumo e quantidade (>0) obrigatórios."); return; }
     $.ajax({
-        url: "/agro/ControllerEstoque", method: "POST", contentType: "application/json; charset=utf-8",
+        url: AGRO_CTX + "/ControllerEstoque", method: "POST", contentType: "application/json; charset=utf-8",
         data: JSON.stringify(data),
         success: function (resp) {
             $("#modalSaida").modal("hide");
@@ -5323,7 +6904,7 @@ function salvarSaida() {
 function verMovimentos(id, nome) {
     $("#movInsumoNome").text(nome || "");
     const $b = $("#bodyMovimentos").html('<tr><td colspan="7" class="text-center text-muted py-3">Carregando...</td></tr>');
-    $.getJSON("/agro/ControllerEstoque?acao=movimentos&idinsumo=" + id, function (lista) {
+    $.getJSON(AGRO_CTX + "/ControllerEstoque?acao=movimentos&idinsumo=" + id, function (lista) {
         if (!lista.length) { $b.html('<tr><td colspan="7" class="text-center text-muted py-3">Sem movimentações.</td></tr>'); return; }
         $b.empty();
         lista.forEach(function (m) {
@@ -5352,8 +6933,20 @@ $(document).ready(function () {
     carregarResumoEstoque();
     autoRefreshTabela('insumos', function () { CarregarInsumos(); carregarResumoEstoque(); }, 15000);
 
+    // Máscara decimal BR nos campos de quantidade/peso (nunca <input type="number"> puro — ver
+    // aplicarMascaraDecimal). Precisa ser aplicada ANTES dos handlers de input abaixo, pra quem lê o
+    // valor (calcularQtdPorSacos) sempre receber o texto já higienizado.
+    aplicarMascaraDecimal($('#insMinimo'), 3);
+    aplicarMascaraDecimal($('#insPesoEmbalagem'), 3);
+    aplicarMascaraDecimal($('#entQtd'), 3);
+    aplicarMascaraDecimal($('#entSacos'), 2);
+    aplicarMascaraDecimal($('#entPrecoSaco'), 2);
+    aplicarMascaraDecimal($('#entPreco'), 2);
+    aplicarMascaraDecimal($('#saiQtd'), 3);
+
     $("#filtroCategoria").on("change", CarregarInsumos);
-    $("#insGrandeza").on("change", function () { popularUnidades($(this).val()); });
+    $("#insGrandeza").on("change", function () { popularUnidades($(this).val()); insAtualizarCampoSaco(); });
+    $("#insCategoria,#insUnidade").on("change", insAtualizarCampoSaco);
     $("#btnNovoInsumo").on("click", abrirModalNovoInsumo);
     $("#btnSalvarInsumo").on("click", salvarInsumo);
     $("#btnEntrada").on("click", abrirEntrada);
@@ -5361,4 +6954,1306 @@ $(document).ready(function () {
     $("#btnSaida").on("click", abrirSaida);
     $("#btnSalvarSaida").on("click", salvarSaida);
     $("#saiInsumo").on("change", atualizarDisponivelSaida);
+    $("#entInsumo").on("change", atualizarBlocoSacosEntrada);
+    $("#entSacos,#entPrecoSaco").on("input", calcularQtdPorSacos);
+});
+
+/* ========================================================================================== */
+/* MÓDULO COLHEITA E ESTOQUE — colheitaestoque.jsp                                            */
+/* ========================================================================================== */
+
+function ceBadgeStatus(s) {
+    var map = { COLHEIDO: 'bg-info text-dark', ESTOQUE: 'bg-warning text-dark', PROCESSADO: 'bg-primary', FINALIZADO: 'bg-secondary' };
+    var rot = { COLHEIDO: 'Colhido', ESTOQUE: 'Em estoque', PROCESSADO: 'Processado', FINALIZADO: 'Finalizado' };
+    return '<span class="badge ' + (map[s] || 'bg-secondary') + '">' + (rot[s] || s || '') + '</span>';
+}
+
+function ceCarregarIndicadores() {
+    $.getJSON(AGRO_CTX + '/ControllerColheita?indicadores=1', function (ind) {
+        $('#ceCardTotal').text(Number(ind.totalGeral || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 }));
+        var porStatus = ind.porStatus || {};
+        function saldo(st) { return porStatus[st] ? Number(porStatus[st].qtdTotal || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00'; }
+        $('#ceCardEstoque').text(saldo('ESTOQUE'));
+        $('#ceCardProcessado').text(saldo('PROCESSADO'));
+        $('#ceCardFinalizado').text(saldo('FINALIZADO'));
+    });
+}
+
+function ceCarregarLista() {
+    var status = $('#ceFiltroStatus').val();
+    var url = AGRO_CTX + '/ControllerColheita' + (status ? '?status=' + status : '');
+    $.getJSON(url, function (lista) {
+        var $b = $('#ceTabelaBody').empty();
+        ceLotes = {};
+        if (!lista.length) { $b.append('<tr><td colspan="10" class="text-center text-muted py-3">Nenhum lote de colheita.</td></tr>'); return; }
+        lista.forEach(function (l) {
+            ceLotes[l.idLote] = l;
+            var saldoQtd = (Number(l.quantidadeTotal || 0) - Number(l.quantidadeProcessada || 0));
+            var acoes = '';
+            if (l.status !== 'FINALIZADO') {
+                if (saldoQtd > 0) acoes += '<button class="btn btn-sm btn-outline-primary ms-1" onclick="ceProcessar(' + Number(l.idLote) + ')"><i class="fas fa-box-open me-1"></i>Processar</button>';
+                acoes += '<button class="btn btn-sm btn-outline-secondary ms-1" onclick="ceFinalizar(' + l.idLote + ')">Finalizar</button>';
+            }
+            $b.append('<tr><td>' + ceEsc(l.numeroDiario || '') + '</td><td>' + formatarData(l.dataColheita) + '</td>' +
+                '<td>' + ceEsc(l.quadraNome || '—') + '</td><td>' + ceEsc(l.siglaArea || '—') + '</td><td>' + ceEsc(l.culturaNome || '—') + '</td>' +
+                '<td class="text-end">' + Number(l.quantidadeTotal || 0).toFixed(2) + ' ' + (l.unidade || 'CX') + '</td>' +
+                '<td class="text-end">' + Number(l.quantidadeProcessada || 0).toFixed(2) + '</td>' +
+                '<td class="text-end">' + saldoQtd.toFixed(2) + '</td>' +
+                '<td>' + ceBadgeStatus(l.status) + '</td>' +
+                '<td class="text-end">' + acoes + '</td></tr>');
+        });
+    });
+}
+
+/* ---------- Modal "Processar" (onda 3; grade de embalagens no pacote Romaneio, onda A) ----------
+ * Processa uma QUANTIDADE do saldo (não precisa ser tudo: o resto continua em ESTOQUE) e registra a
+ * mão de obra da etapa como um diário de Processamento no talhão do lote:
+ *   embaladores (Produção, cargo Embalador) → GRADE embalador × embalagem; cada célula = caixas,
+ *       pagas pelo preço do embalador do cadastro de embalagens (V31) → uma linha PRODUCAO por célula;
+ *   demais (CLT/diarista/empreita)           → REGIME_SISTEMA, por horas (mesmo cálculo do Diário).
+ * Fluxo do Confirmar:
+ *   1) Colheita valida (lote, saldo, safra, embalagens/preços) sem gravar;
+ *   2) Diário cria o diário de Processamento (contrato documentado em docs/modulos/diario-campo.md);
+ *   3) Colheita grava baixa + vínculo lote↔diário + detalhe por embalagem numa transação;
+ *   se o passo 3 falhar, o diário do passo 2 é CANCELADO (o Diário não tem exclusão). */
+var ceLotes = {};                 // idLote → lote da última listagem
+var cpLote = null;                // lote aberto no modal
+var cpFuncs = [];                 // funcionários ativos na data (ControllerDiarioCampo?funcionarios=1)
+var cpEmbalagens = [];            // embalagens ATIVAS do alimento + área do lote (ControllerColheita?embalagens=1)
+var cpColunas = [];               // embalagens que são colunas da grade (ordem de exibição)
+var cpIdTipoProc = null;          // id do tipo de atividade "Processamento" (buscado por nome)
+
+function ceEsc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function ceMoeda(v) { return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function ceQtd(v) { return Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function ceMsgXhr(xhr, padrao) { try { return JSON.parse(xhr.responseText).msg || padrao; } catch (e) { return padrao; } }
+function cpHoje() { return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+function cpSaldo() { return cpLote ? Number(cpLote.quantidadeTotal || 0) - Number(cpLote.quantidadeProcessada || 0) : 0; }
+function cpAlerta(msg, tipo) {
+    $('#cpAlerta').removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert-' + (tipo || 'danger')).html(msg);
+    var corpo = $('#modalProcessar .modal-body')[0]; if (corpo) corpo.scrollTop = 0;
+}
+
+function ceProcessar(idLote) {
+    var l = ceLotes[idLote]; if (!l) return;
+    cpLote = l;
+    var saldo = cpSaldo();
+    $('#cpTituloLote').text('— diário ' + (l.numeroDiario || '#' + l.idLote));
+    $('#cpTalhao').text(l.quadraNome || '—');
+    $('#cpAlimento').text(l.culturaNome || '—');
+    $('#cpArea').text((l.areaNome || '—') + (l.siglaArea ? ' (' + l.siglaArea + ')' : ''));
+    $('#cpColheita').text(formatarData(l.dataColheita));
+    $('#cpSaldo').text(ceQtd(saldo) + ' ' + (l.unidade || 'CX'));
+    var hoje = cpHoje();
+    $('#cpData').val(l.dataColheita && l.dataColheita > hoje ? l.dataColheita : hoje).attr('min', l.dataColheita || '');
+    $('#cpQuantidade').val(saldo.toFixed(2)).attr('max', saldo.toFixed(2));
+    $('#cpFuncBody, #cpGradeHead, #cpGradeBody, #cpGradeFoot').empty();
+    cpColunas = [];
+    $('#cpNovaEmbalagem').addClass('d-none');
+    $('#cpResponsavel').html('<option value="">Selecione</option>');
+    $('#cpAlerta').addClass('d-none');
+    $('#cpHistorico').empty();
+    $('#cpConfirmar').prop('disabled', false).html('<i class="fas fa-check me-1"></i>Confirmar processamento');
+    cpAtualizarQuantidade(); cpRecalcular();
+
+    var pTipos = cpIdTipoProc ? $.Deferred().resolve().promise()
+        : $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?tiposatividade=1').then(function (tipos) {
+            (tipos || []).forEach(function (t) { if (String(t.nome || '').trim().toLowerCase() === 'processamento') cpIdTipoProc = t.idtipo || t.idTipo || t.id; });
+        });
+    var pEmb = cpCarregarEmbalagens();
+    var pFunc = cpCarregarFuncionarios();
+    $.getJSON(AGRO_CTX + '/ControllerColheita?processamentos=' + Number(l.idLote), function (hist) {
+        if (!hist || !hist.length) return;
+        var itens = hist.slice(0, 3).map(function (h) {
+            return formatarData(h.data) + ': ' + ceQtd(h.quantidade) + (h.numeroDiario ? ' (diário ' + ceEsc(h.numeroDiario) + ')' : '');
+        });
+        $('#cpHistorico').html('<span class="text-muted"><i class="fas fa-clock-rotate-left me-1"></i>Processamentos anteriores:</span> ' + itens.join(' · '));
+    });
+    $.when(pTipos, pEmb, pFunc).always(function () {
+        if (!cpIdTipoProc) cpAlerta('Tipo de atividade <strong>Processamento</strong> não encontrado no Diário de Campo — não é possível registrar a etapa.', 'warning');
+        cpColunas = cpEmbalagens.slice();
+        cpRenderGrade([]);
+        if (cpOpcoesPessoa('EMB').length) cpNovaLinhaEmbalador();
+        cpAtualizarResponsavel();
+        $('#modalProcessar').modal('show');
+    });
+}
+
+function cpCarregarEmbalagens() {
+    if (!cpLote || !cpLote.idCultura || !cpLote.idArea) { cpEmbalagens = []; return $.Deferred().resolve().promise(); }
+    return $.getJSON(AGRO_CTX + '/ControllerColheita?embalagens=1&ativo=true&idAlimento=' + Number(cpLote.idCultura) + '&idArea=' + Number(cpLote.idArea))
+        .then(function (lista) { cpEmbalagens = lista || []; }, function () { cpEmbalagens = []; });
+}
+
+function cpCarregarFuncionarios() {
+    return $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?funcionarios=1&data=' + encodeURIComponent($('#cpData').val() || ''))
+        .then(function (lista) { cpFuncs = lista || []; }, function () { cpFuncs = []; });
+}
+
+function cpEhEmbalador(f) { return f.tipo === 'PRODUCAO' && /embalador/i.test(f.cargo || ''); }
+function cpOpcoesPessoa(modo) {
+    return cpFuncs.filter(function (f) {
+        return modo === 'EMB' ? cpEhEmbalador(f) : (f.tipo === 'CLT' || f.tipo === 'DIARISTA' || f.tipo === 'EMPREITA');
+    });
+}
+/** Options do select de pessoa. `usados` (opcional, {idPessoa: true}) tira quem já está em OUTRA linha do modal
+ *  (grade ou por horas) — o Diário recusa o mesmo funcionário duas vezes na data (04/11). */
+function cpHtmlPessoas(modo, selecionado, usados) {
+    var lista = cpOpcoesPessoa(modo);
+    if (!lista.length) {
+        return '<option value="">' + (modo === 'EMB' ? 'Nenhum embalador ativo na data' : 'Nenhum funcionário ativo na data') + '</option>';
+    }
+    if (usados) lista = lista.filter(function (f) { return String(f.idPessoa) === String(selecionado) || !usados[f.idPessoa]; });
+    if (!lista.length) return '<option value="">Todos os ' + (modo === 'EMB' ? 'embaladores' : 'funcionários') + ' já foram lançados</option>';
+    var h = '<option value="">Selecione</option>';
+    lista.forEach(function (f) {
+        h += '<option value="' + Number(f.idPessoa) + '" data-tipo="' + ceEsc(f.tipo) + '" data-ref="' + Number(f.custoRef || 0) +
+            '" data-refextra="' + Number(f.custoRefExtra || 0) + '"' + (String(f.idPessoa) === String(selecionado) ? ' selected' : '') + '>' + ceEsc(f.nome) + '</option>';
+    });
+    return h;
+}
+/** Refaz os selects de pessoa (grade e por horas) sem oferecer quem já está em outra linha. */
+function cpAtualizarOpcoesPessoas() {
+    var $sels = $('#cpGradeBody .cp-epessoa, #cpFuncBody .cp-pessoa');
+    $sels.each(function () {
+        var $s = $(this), atual = $s.val(), usados = {};
+        $sels.not(this).each(function () { var v = $(this).val(); if (v) usados[v] = true; });
+        $s.html(cpHtmlPessoas($s.hasClass('cp-epessoa') ? 'EMB' : 'HORAS', atual, usados));
+    });
+}
+function cpPesoTxt(kg) { return Number(kg || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 }) + ' kg'; }
+
+/** Estado atual da grade: [{pessoa, celulas: {idEmbalagem: caixas}}] — usado para redesenhar sem perder o que foi digitado. */
+function cpEstadoGrade() {
+    return $('#cpGradeBody tr').map(function () {
+        var cel = {};
+        $(this).find('.cp-cel').each(function () { cel[$(this).data('emb')] = $(this).val(); });
+        return { pessoa: $(this).find('.cp-epessoa').val(), celulas: cel };
+    }).get();
+}
+
+/** Desenha cabeçalho, linhas e rodapé da grade embalador × embalagem. */
+function cpRenderGrade(estado) {
+    var h = '<tr><th style="min-width:190px">Embalador</th>';
+    cpColunas.forEach(function (e) {
+        h += '<th class="text-center" style="min-width:110px">' + ceEsc(e.descricao) +
+            '<div class="fw-normal text-muted">' + cpPesoTxt(e.pesoKg) + ' · ' + ceMoeda(e.precoEmbalador) + '/cx</div>' +
+            '<span class="badge fw-normal ' + (Number(e.saldo || 0) > 0 ? 'bg-light text-success' : 'bg-danger') + '">Estoque: ' +
+            Number(e.saldo || 0).toLocaleString('pt-BR') + ' cx</span></th>';
+    });
+    h += '<th class="text-end" style="min-width:70px">Caixas</th><th class="text-end" style="min-width:100px">Valor</th><th style="width:32px"></th></tr>';
+    $('#cpGradeHead').html(cpColunas.length ? h : '');
+    $('#cpGradeBody').empty();
+    if (cpColunas.length) (estado || []).forEach(function (s) { cpNovaLinhaEmbalador(s); });
+    var semEmb = !cpOpcoesPessoa('EMB').length;
+    $('#cpGradeVazia').html(!cpColunas.length
+        ? 'Nenhuma embalagem ativa para ' + ceEsc(cpLote ? cpLote.culturaNome : '') + ' em ' + ceEsc(cpLote ? cpLote.areaNome : '') +
+          '. Cadastre na página <a href="' + AGRO_CTX + '/view/admin/embalagem.jsp" target="_blank">Embalagens</a> e abra o modal de novo.'
+        : (semEmb ? 'Nenhum embalador (Produção, cargo Embalador) ativo na data.' : ''))
+        .toggle(!cpColunas.length || semEmb);
+    $('#cpAddEmbalador').prop('disabled', !cpColunas.length || semEmb);
+    cpRecalcular();
+}
+
+function cpNovaLinhaEmbalador(s) {
+    s = s || { pessoa: '', celulas: {} };
+    var tds = '<td><select class="form-select form-select-sm cp-epessoa">' + cpHtmlPessoas('EMB', s.pessoa) + '</select></td>';
+    cpColunas.forEach(function (e) {
+        var v = s.celulas[e.idEmbalagem];
+        tds += '<td><input type="number" class="form-control form-control-sm text-end cp-cel" min="0" step="1" placeholder="0" data-emb="' +
+            Number(e.idEmbalagem) + '" value="' + (v ? ceEsc(v) : '') + '"></td>';
+    });
+    tds += '<td class="text-end cp-lcx">0</td><td class="text-end fw-semibold text-nowrap cp-lvalor">R$ 0,00</td>' +
+        '<td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger p-0 cp-eremover" title="Remover"><i class="fas fa-xmark"></i></button></td>';
+    var $tr = $('<tr>' + tds + '</tr>');
+    $('#cpGradeBody').append($tr);
+    cpAtualizarOpcoesPessoas();
+    cpRecalcular();
+    return $tr;
+}
+
+/** Painel "+ Embalagem": só inclui na grade uma embalagem JÁ cadastrada (fora da grade). Cadastro e compras
+ *  ficam na página Embalagens (módulo Embalagem, V34). */
+function cpAbrirNovaEmbalagem() {
+    var ids = cpColunas.map(function (e) { return e.idEmbalagem; });
+    var fora = cpEmbalagens.filter(function (e) { return ids.indexOf(e.idEmbalagem) < 0; });
+    var h = '';
+    fora.forEach(function (e) {
+        h += '<option value="' + Number(e.idEmbalagem) + '">' + ceEsc(e.descricao) + ' — ' + ceMoeda(e.precoEmbalador) + '/cx · estoque ' +
+            Number(e.saldo || 0).toLocaleString('pt-BR') + ' cx</option>';
+    });
+    $('#cpEmbExistente').html(h || '<option value="">Todas as embalagens já estão na grade</option>').prop('disabled', !fora.length);
+    $('#cpEmbIncluir').prop('disabled', !fora.length);
+    $('#cpNovaEmbalagem').removeClass('d-none');
+}
+
+function cpIncluirEmbalagem() {
+    var v = $('#cpEmbExistente').val();
+    var e = cpEmbalagens.filter(function (x) { return String(x.idEmbalagem) === v; })[0];
+    if (e) {
+        var est = cpEstadoGrade(); cpColunas.push(e); cpRenderGrade(est);
+        if (!$('#cpGradeBody tr').length && cpOpcoesPessoa('EMB').length) cpNovaLinhaEmbalador();
+    }
+    $('#cpNovaEmbalagem').addClass('d-none');
+}
+
+/** Linha de funcionário por horas (CLT/diarista/empreita) — mesmas colunas do Diário. */
+function cpNovaLinha() {
+    var $tr = $('<tr>' +
+        '<td><select class="form-select form-select-sm cp-pessoa">' + cpHtmlPessoas('HORAS') + '</select></td>' +
+        '<td class="small cp-tipo text-nowrap">—</td>' +
+        '<td><span class="badge bg-secondary-subtle text-secondary border">Horas</span></td>' +
+        '<td class="text-end"><span class="small text-muted cp-ref"></span></td>' +
+        '<td><span class="text-muted d-block text-center">—</span></td>' +
+        '<td><input type="number" class="form-control form-control-sm text-end cp-horas" min="0" step="0.5" placeholder="0"></td>' +
+        '<td class="text-end fw-semibold text-nowrap cp-valor">R$ 0,00</td>' +
+        '<td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger p-0 cp-remover" title="Remover"><i class="fas fa-xmark"></i></button></td>' +
+        '</tr>');
+    $('#cpFuncBody').append($tr);
+    cpAtualizarOpcoesPessoas();
+    cpRecalcular();
+    return $tr;
+}
+
+function cpAtualizarQuantidade() {
+    var saldo = cpSaldo(), q = Number($('#cpQuantidade').val()) || 0;
+    var pct = saldo > 0 ? Math.min(100, Math.max(0, q / saldo * 100)) : 0;
+    $('#cpBarra').css('width', pct + '%').toggleClass('bg-danger', q > saldo).toggleClass('bg-success', q <= saldo);
+    $('#cpRestante').html(q > saldo ? '<span class="text-danger">Maior que o saldo disponível.</span>'
+        : 'Fica em estoque: <strong>' + ceQtd(saldo - q) + '</strong> ' + ceEsc(cpLote ? cpLote.unidade || 'CX' : 'CX'));
+}
+
+function cpRecalcular() {
+    var totCx = 0, totEmb = 0, totHoras = 0, porCol = {};
+    var preco = {};
+    cpColunas.forEach(function (e) { preco[e.idEmbalagem] = Number(e.precoEmbalador || 0); porCol[e.idEmbalagem] = { cx: 0, valor: 0 }; });
+    $('#cpGradeBody tr').each(function () {
+        var $tr = $(this), lcx = 0, lval = 0;
+        $tr.find('.cp-cel').each(function () {
+            var id = $(this).data('emb'), cx = Number($(this).val()) || 0;
+            $(this).toggleClass('bg-primary-subtle', cx > 0);
+            lcx += cx; lval += cx * preco[id];
+            porCol[id].cx += cx; porCol[id].valor += cx * preco[id];
+        });
+        $tr.find('.cp-lcx').text(lcx.toLocaleString('pt-BR'));
+        $tr.find('.cp-lvalor').text(ceMoeda(lval));
+        totCx += lcx; totEmb += lval;
+    });
+    if (cpColunas.length) {
+        var f = '<tr><td>Total por embalagem</td>';
+        cpColunas.forEach(function (e) {
+            var p = porCol[e.idEmbalagem], falta = p.cx - Number(e.saldo || 0);
+            f += '<td class="text-center' + (falta > 0 ? ' text-danger' : '') + '">' + p.cx.toLocaleString('pt-BR') + ' cx<div class="fw-normal text-muted">' + ceMoeda(p.valor) + '</div>' +
+                (falta > 0 ? '<div class="small">faltam ' + falta.toLocaleString('pt-BR') + ' cx no estoque</div>' : '') + '</td>';
+        });
+        $('#cpGradeFoot').html(f + '<td class="text-end">' + totCx.toLocaleString('pt-BR') + '</td><td class="text-end text-nowrap">' + ceMoeda(totEmb) + '</td><td></td></tr>');
+    } else $('#cpGradeFoot').empty();
+    $('#cpFuncBody tr').each(function () {
+        var $tr = $(this), opt = $tr.find('.cp-pessoa :selected');
+        var tipo = opt.val() ? opt.data('tipo') : '';
+        $tr.find('.cp-tipo').text(tipo ? tipo.charAt(0) + tipo.slice(1).toLowerCase() : '—');
+        var ref = Number(opt.data('ref') || 0), refExtra = Number(opt.data('refextra') || 0), horas = Number($tr.find('.cp-horas').val()) || 0;
+        var valor = opt.val() && typeof dcValorFuncionario === 'function' ? dcValorFuncionario(tipo, ref, refExtra, horas) : 0;
+        $tr.find('.cp-ref').text(opt.val() ? (tipo === 'CLT' ? ceMoeda(ref) + '/h' : (tipo === 'DIARISTA' ? ceMoeda(ref) + '/dia' : ceMoeda(ref) + ' fixo')) : '');
+        totHoras += valor;
+        $tr.find('.cp-valor').text(ceMoeda(valor));
+    });
+    $('#cpTotCaixas').text(totCx.toLocaleString('pt-BR'));
+    $('#cpTotEmb').text(ceMoeda(totEmb)); $('#cpTotHoras').text(ceMoeda(totHoras)); $('#cpTotGeral').text(ceMoeda(totEmb + totHoras));
+    $('#cpVazio').toggle(!$('#cpFuncBody tr').length);
+    cpAtualizarResponsavel();
+}
+
+/** Responsável do diário: todos os funcionários ativos na data (cpFuncs) + os lançados no modal, por nome.
+ *  Sugere o primeiro lançado quando ainda não há escolha. */
+function cpAtualizarResponsavel() {
+    var atual = $('#cpResponsavel').val(), pessoas = {}, primeiro = null;
+    cpFuncs.forEach(function (f) { pessoas[f.idPessoa] = f.nome; });
+    $('#cpGradeBody .cp-epessoa, #cpFuncBody .cp-pessoa').each(function () {
+        var id = $(this).val(); if (!id) return;
+        primeiro = primeiro || id;
+        if (!pessoas[id]) pessoas[id] = $(this).find(':selected').text();
+    });
+    var ids = Object.keys(pessoas).sort(function (a, b) { return String(pessoas[a]).localeCompare(String(pessoas[b]), 'pt-BR'); });
+    var h = '<option value="">Selecione</option>';
+    ids.forEach(function (id) { h += '<option value="' + Number(id) + '">' + ceEsc(pessoas[id]) + '</option>'; });
+    $('#cpResponsavel').html(h).val(atual && pessoas[atual] ? atual : (primeiro || ''));
+}
+
+function cpAoMudarData() {
+    cpCarregarFuncionarios().always(function () {
+        $('#cpFuncBody .cp-pessoa').each(function () { $(this).html(cpHtmlPessoas('HORAS', $(this).val())); });
+        cpRenderGrade(cpEstadoGrade());
+        cpAtualizarOpcoesPessoas();
+        cpRecalcular();
+    });
+}
+
+/** Lê o modal; devolve {erro} ou os dados para os 3 passos do Confirmar. */
+function cpColetar() {
+    var data = $('#cpData').val(), qtd = Number($('#cpQuantidade').val()) || 0, saldo = cpSaldo();
+    if (!data) return { erro: 'Informe a data do processamento.' };
+    if (qtd <= 0) return { erro: 'Informe a quantidade processada (maior que zero).' };
+    if (qtd > saldo + 0.0001) return { erro: 'A quantidade processada (' + ceQtd(qtd) + ') é maior que o saldo disponível (' + ceQtd(saldo) + ').' };
+    if (!$('#cpGradeBody tr').length && !$('#cpFuncBody tr').length) return { erro: 'Adicione ao menos um embalador ou um funcionário por horas.' };
+    // Mesmo funcionário em duas linhas (grade e/ou por horas): o Diário recusaria (04/11). Avisa aqui, sem chamar o servidor.
+    var lugares = {}, nomes = {};
+    $('#cpGradeBody .cp-epessoa, #cpFuncBody .cp-pessoa').each(function () {
+        var id = $(this).val(); if (!id) return;
+        (lugares[id] = lugares[id] || []).push($(this).hasClass('cp-epessoa') ? 'embalador' : 'por horas');
+        nomes[id] = $(this).find(':selected').text();
+    });
+    var repetido = Object.keys(lugares).filter(function (id) { return lugares[id].length > 1; })[0];
+    if (repetido) {
+        return { erro: ceEsc(nomes[repetido]) + ' aparece mais de uma vez (' + lugares[repetido].join(' e ') + '). Cada funcionário entra uma só vez ' +
+            'no processamento: o mesmo embalador em várias embalagens fica na mesma linha da grade. Remova a linha repetida.' };
+    }
+    var embalagens = [], funcionarios = [], erro = null, vistos = {};
+    var porId = {};
+    cpColunas.forEach(function (e) { porId[e.idEmbalagem] = e; });
+    $('#cpGradeBody tr').each(function (i) {
+        if (erro) return;
+        var $tr = $(this), linha = 'Embalador ' + (i + 1) + ': ', idPessoa = parseInt($tr.find('.cp-epessoa').val()) || 0, celulas = 0;
+        if (!idPessoa) { erro = linha + 'escolha o funcionário.'; return; }
+        if (vistos[idPessoa]) { erro = linha + 'este embalador já está em outra linha da grade.'; return; }
+        vistos[idPessoa] = true;
+        $tr.find('.cp-cel').each(function () {
+            var cx = Number($(this).val()) || 0;
+            if (cx < 0) { erro = linha + 'caixas não podem ser negativas.'; return; }
+            if (!cx) return;
+            var e = porId[$(this).data('emb')];
+            celulas++;
+            embalagens.push({ idPessoa: idPessoa, idEmbalagem: e.idEmbalagem, caixas: cx, preco: Number(e.precoEmbalador) });
+            funcionarios.push({ idPessoa: idPessoa, regimeTrabalho: 'PRODUCAO', quantidadeCaixas: cx, precoPorCaixa: Number(e.precoEmbalador),
+                funcaoExercida: ('Embalador — ' + e.descricao).slice(0, 60) });
+        });
+        if (!erro && !celulas) erro = linha + 'informe as caixas de ao menos uma embalagem (ou remova a linha).';
+    });
+    // Estoque das embalagens (V34): o servidor confere de novo, na transação.
+    if (!erro) {
+        var usado = {};
+        embalagens.forEach(function (x) { usado[x.idEmbalagem] = (usado[x.idEmbalagem] || 0) + x.caixas; });
+        cpColunas.some(function (e) {
+            var falta = (usado[e.idEmbalagem] || 0) - Number(e.saldo || 0);
+            if (falta > 0) erro = 'Estoque insuficiente da embalagem ' + ceEsc(e.descricao) + ': disponível ' + Number(e.saldo || 0).toLocaleString('pt-BR') +
+                ' cx, necessário ' + usado[e.idEmbalagem].toLocaleString('pt-BR') + ' cx (faltam ' + falta.toLocaleString('pt-BR') + ' cx). ' +
+                'Registre a compra (Entrada) na página <a href="' + AGRO_CTX + '/view/admin/embalagem.jsp" target="_blank">Embalagens</a> antes de processar.';
+            return !!erro;
+        });
+    }
+    $('#cpFuncBody tr').each(function (i) {
+        if (erro) return;
+        var $tr = $(this), linha = 'Funcionário por horas ' + (i + 1) + ': ', idPessoa = parseInt($tr.find('.cp-pessoa').val()) || 0;
+        if (!idPessoa) { erro = linha + 'escolha o funcionário.'; return; }
+        var horas = Number($tr.find('.cp-horas').val()) || 0;
+        if (horas <= 0) { erro = linha + 'informe as horas trabalhadas.'; return; }
+        funcionarios.push({ idPessoa: idPessoa, regimeTrabalho: 'REGIME_SISTEMA', horasTrabalhadas: horas });
+    });
+    if (erro) return { erro: erro };
+    var idResp = parseInt($('#cpResponsavel').val()) || 0;
+    if (!idResp) return { erro: 'Escolha o responsável pelo diário de Processamento.' };
+    if (!cpIdTipoProc) return { erro: 'Tipo de atividade Processamento não encontrado no Diário de Campo.' };
+    return { data: data, quantidade: Number(qtd.toFixed(2)), embalagens: embalagens, funcionarios: funcionarios, idResponsavel: idResp };
+}
+
+function cpPost(url, corpo) {
+    return $.ajax({ url: AGRO_CTX + url, method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(corpo) });
+}
+
+function cpConfirmar() {
+    var d = cpColetar();
+    if (d.erro) { cpAlerta(d.erro, 'danger'); return; }
+    var l = cpLote, $btn = $('#cpConfirmar');
+    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Registrando…');
+    $('#cpAlerta').addClass('d-none');
+    var base = { idlote: l.idLote, data: d.data, quantidade: d.quantidade, embalagens: d.embalagens };
+    var falhar = function (msg) {
+        cpAlerta(msg, 'danger');
+        $btn.prop('disabled', false).html('<i class="fas fa-check me-1"></i>Confirmar processamento');
+    };
+    // 1) valida na Colheita (nada é gravado)
+    cpPost('/ControllerColheita', $.extend({ acao: 'validarprocessamento' }, base)).then(function () {
+        // 2) diário de Processamento (contrato do Diário de Campo)
+        return cpPost('/ControllerDiarioCampo', {
+            acao: 'create', idArea: l.idArea, idQuadra: l.idQuadra, idCultura: l.idCultura, idResponsavel: d.idResponsavel,
+            idTipoAtividade: cpIdTipoProc, status: 'EM_ANDAMENTO', data: d.data,
+            descricao: 'Processamento do lote da colheita ' + (l.numeroDiario || '#' + l.idLote) + ' — ' + ceQtd(d.quantidade) + ' ' + (l.unidade || 'CX'),
+            maquinas: [], insumos: [], despesas: [], funcionarios: d.funcionarios
+        }).then(null, function (xhr) {
+            return $.Deferred().reject({ msg: 'O Diário de Campo recusou o lançamento: ' + ceMsgXhr(xhr, 'erro ao criar o diário de Processamento.') }).promise();
+        });
+    }, function (xhr) {
+        return $.Deferred().reject({ msg: ceMsgXhr(xhr, 'Erro ao validar o processamento.') }).promise();
+    }).then(function (diario) {
+        // 3) baixa + preços + vínculo (transação da Colheita); se falhar, cancela o diário criado
+        return cpPost('/ControllerColheita', $.extend({ acao: 'processarcomdiario', iddiario: diario.iddiario }, base))
+            .then(function () { return diario; }, function (xhr) {
+                var msg = ceMsgXhr(xhr, 'Erro ao registrar o processamento.');
+                return cpPost('/ControllerDiarioCampo', { acao: 'status', iddiario: diario.iddiario, status: 'CANCELADA' })
+                    .then(function () { return $.Deferred().reject({ msg: msg + ' O diário de Processamento ' + ceEsc(diario.numeroDiario || '') + ' foi cancelado.' }).promise(); },
+                          function () { return $.Deferred().reject({ msg: msg + ' Atenção: o diário de Processamento ' + ceEsc(diario.numeroDiario || '') + ' foi criado e não pôde ser cancelado — cancele-o no Diário de Campo.' }).promise(); });
+            });
+    }).then(function (diario) {
+        $('#modalProcessar').modal('hide');
+        mostrarAlerta('Processamento registrado. Diário de Processamento <strong>' + ceEsc(diario.numeroDiario || '') + '</strong> criado no talhão ' + ceEsc(l.quadraNome || '') + '.', 'success', '#alertaColheita', 6000);
+        ceCarregarLista(); ceCarregarIndicadores();
+    }, function (e) {
+        falhar(e && e.msg ? e.msg : 'Erro ao registrar o processamento.');
+    });
+}
+
+function cpInitModal() {
+    var $m = $('#modalProcessar');
+    $('#cpAddEmbalador').off('click').on('click', function () { cpNovaLinhaEmbalador(); });
+    $('#cpAddEmbalagem').off('click').on('click', cpAbrirNovaEmbalagem);
+    $('#cpEmbCancelar').off('click').on('click', function () { $('#cpNovaEmbalagem').addClass('d-none'); });
+    $('#cpEmbIncluir').off('click').on('click', cpIncluirEmbalagem);
+    $('#cpAddOutro').off('click').on('click', function () { cpNovaLinha(); });
+    $('#cpUsarSaldo').off('click').on('click', function () { $('#cpQuantidade').val(cpSaldo().toFixed(2)); cpAtualizarQuantidade(); });
+    $('#cpQuantidade').off('input').on('input', cpAtualizarQuantidade);
+    $('#cpData').off('change').on('change', cpAoMudarData);
+    $('#cpConfirmar').off('click').on('click', cpConfirmar);
+    $m.off('.cp')
+      .on('change.cp', '.cp-pessoa, .cp-epessoa', function () { cpAtualizarOpcoesPessoas(); cpRecalcular(); })
+      .on('input.cp', '.cp-cel, .cp-horas', cpRecalcular)
+      .on('click.cp', '.cp-remover, .cp-eremover', function () { $(this).closest('tr').remove(); cpAtualizarOpcoesPessoas(); cpRecalcular(); });
+}
+
+function ceFinalizar(idLote) {
+    if (!confirm('Finalizar este lote? Não será possível processar mais nada nele depois.')) return;
+    $.ajax({
+        url: AGRO_CTX + '/ControllerColheita', method: 'POST', contentType: 'application/json; charset=utf-8',
+        data: JSON.stringify({ acao: 'finalizar', idlote: idLote }),
+        success: function (res) {
+            mostrarAlerta(res.msg, res.ok ? 'success' : 'danger', '#alertaColheita');
+            ceCarregarLista(); ceCarregarIndicadores();
+            if (res.ok) ceOferecerRomaneio(idLote);
+        },
+        error: function (xhr) { var m = 'Erro ao finalizar lote.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} mostrarAlerta(m, 'danger', '#alertaColheita'); }
+    });
+}
+
+/** Lote finalizado com caixas embaladas → oferece seguir para o cadastro do romaneio (contrato: cadastroRomaneio.jsp?lote=ID). */
+function ceOferecerRomaneio(idLote) {
+    $.getJSON(AGRO_CTX + '/ControllerColheita', { caixasembaladas: idLote }, function (linhas) {
+        var caixas = 0;
+        (linhas || []).forEach(function (l) { caixas += Number(l.caixas) || 0; });
+        if (caixas <= 0) return;
+        var $m = $('#modalIrRomaneio');
+        if (!$m.length) {
+            $m = $('<div class="modal fade" id="modalIrRomaneio" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><div class="modal-content">' +
+                '<div class="modal-header"><h5 class="modal-title text-dark">Lote finalizado</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>' +
+                '<div class="modal-body text-dark"><p class="mb-1">Lote finalizado. Seguir para o cadastro do romaneio?</p><small class="text-muted" id="irRomaneioInfo"></small></div>' +
+                '<div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Ficar aqui</button>' +
+                '<button type="button" class="btn btn-success" id="btnIrRomaneio">Ir para o Romaneio</button></div>' +
+                '</div></div></div>').appendTo('body');
+        }
+        $('#irRomaneioInfo').text(caixas + ' caixa(s) embalada(s) neste lote.');
+        $('#btnIrRomaneio').off('click').on('click', function () {
+            window.location.href = AGRO_CTX + '/view/admin/cadastroRomaneio.jsp?lote=' + encodeURIComponent(idLote);
+        });
+        bootstrap.Modal.getOrCreateInstance($m[0]).show();
+    });
+}
+
+/** Botão "Cadastrar Colheita": escolhe a área e redireciona pro Diário de Campo dela (modal abre sozinho). */
+function ceCarregarAreas() {
+    $.getJSON(AGRO_CTX + '/ControllerAreaProducao', function (areas) {
+        var opt = '<option value="">Selecione</option>';
+        areas.filter(function (a) { return a.situacao; }).forEach(function (a) {
+            opt += '<option value="' + a.idAreaProducao + '">' + a.PropriedadeAreaProducao + ' (' + a.SiglasAreaProducao + ')</option>';
+        });
+        $('#ceSelecionarArea').html(opt);
+    });
+}
+
+function initColheitaEstoque() {
+    ceCarregarIndicadores();
+    ceCarregarLista();
+    cpInitModal();
+    $('#ceFiltroStatus').off('change').on('change', ceCarregarLista);
+    $('#btnCadastrarColheita').off('click').on('click', function () {
+        ceCarregarAreas();
+        $('#modalEscolherArea').modal('show');
+    });
+    $('#btnIrParaColheita').off('click').on('click', function () {
+        var idArea = $('#ceSelecionarArea').val();
+        if (!idArea) { mostrarAlerta('Selecione uma área.', 'danger', '#alertaColheita'); return; }
+        window.location.href = AGRO_CTX + '/view/admin/DetalheAreaProducao.jsp?id=' + idArea + '&abrirColheita=1';
+    });
+}
+
+/* ========== colheitaestoque.jsp init ========== */
+$(document).ready(function () {
+    if (!$('#ceTabelaBody').length) return;
+    initColheitaEstoque();
+});
+
+/* ========================================================================================== */
+/* MÓDULO EMBALAGEM — embalagem.jsp (módulo 21, Configuração; V31 + V34)                       */
+/* ========================================================================================== */
+/* Cadastro por alimento + área (código, descrição, peso, preço do embalador, mínimo, fornecedor) e o
+ * estoque do insumo ligado (categoria EMBALAGEM, unidade CX): Entrada (compra) e Movimentos usam o
+ * Estoque de Insumos (/ControllerEstoque). O preço de compra é o preço médio das entradas. */
+var ebLista = [];
+
+function ebEsc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function ebMoeda(v) { return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function ebQtd(v) { return Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 }); }
+function ebMsg(xhr, padrao) { try { return JSON.parse(xhr.responseText).msg || padrao; } catch (e) { return padrao; } }
+function ebPost(url, corpo) {
+    return $.ajax({ url: AGRO_CTX + url, method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(corpo) });
+}
+function ebAlerta(sel, msg, tipo) {
+    $(sel).removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert alert-' + (tipo || 'danger')).html(msg);
+}
+/** Mesmo código que EmbalagemDAO.normalizarCodigo gera ("Papelao caixa 6,5" → PAPELAO_CAIXA_6_5). */
+function ebNormCodigo(s) {
+    var t = String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    return t.length > 30 ? t.slice(0, 30).replace(/_+$/, '') : t;
+}
+
+function ebCarregarSelects() {
+    var pA = $.getJSON(AGRO_CTX + '/ControllerAlimento', function (lista) {
+        var o = '';
+        (Array.isArray(lista) ? lista : []).forEach(function (a) { o += '<option value="' + Number(a.idproduto) + '">' + ebEsc(a.nomeproduto) + '</option>'; });
+        $('#ebAlimento').html('<option value="">Selecione</option>' + o);
+        $('#ebFiltroAlimento').html('<option value="">Todos os alimentos</option>' + o);
+    });
+    var pR = $.getJSON(AGRO_CTX + '/ControllerAreaProducao', function (lista) {
+        var o = '';
+        (Array.isArray(lista) ? lista : []).forEach(function (a) {
+            o += '<option value="' + Number(a.idAreaProducao) + '">' + ebEsc(a.PropriedadeAreaProducao) + (a.SiglasAreaProducao ? ' (' + ebEsc(a.SiglasAreaProducao) + ')' : '') + '</option>';
+        });
+        $('#ebArea').html('<option value="">Selecione</option>' + o);
+        $('#ebFiltroArea').html('<option value="">Todas as áreas</option>' + o);
+    });
+    var pF = $.getJSON(AGRO_CTX + '/ControllerInsumo?acao=fornecedores', function (lista) {
+        var o = '';
+        (lista || []).forEach(function (f) { o += '<option value="' + Number(f.idPessoa) + '">' + ebEsc(f.nome) + '</option>'; });
+        $('#ebFornecedor').html('<option value="">— nenhum —</option>' + o);
+        $('#ebEntFornecedor').html('<option value="">Selecione</option>' + o);
+    });
+    return $.when(pA, pR, pF);
+}
+
+function ebListar() {
+    var q = { idAlimento: $('#ebFiltroAlimento').val() || '', idArea: $('#ebFiltroArea').val() || '', ativo: $('#ebFiltroAtivo').val() };
+    $.getJSON(AGRO_CTX + '/ControllerEmbalagem', q, function (lista) {
+        ebLista = lista || [];
+        var $b = $('#ebTabela').empty();
+        if (!ebLista.length) { $b.append('<tr><td colspan="10" class="text-center text-muted py-3">Nenhuma embalagem.</td></tr>'); return; }
+        ebLista.forEach(function (e) {
+            var id = Number(e.idEmbalagem), temEstoque = e.idInsumo != null;
+            var saldo = temEstoque
+                ? '<span class="' + (e.abaixoMinimo ? 'text-danger fw-bold' : '') + '"' + (e.abaixoMinimo ? ' title="Abaixo do mínimo (' + ebQtd(e.estoqueMinimo) + ' cx)"' : '') + '>' + ebQtd(e.saldo) + ' cx</span>'
+                : '<span class="text-muted" title="Embalagem anterior ao estoque: edite e salve para criar o insumo">—</span>';
+            $b.append('<tr' + (e.ativo ? '' : ' class="text-muted"') + '>' +
+                '<td><code>' + ebEsc(e.codigo) + '</code></td><td>' + ebEsc(e.descricao) + '</td>' +
+                '<td class="text-end">' + ebQtd(e.pesoKg) + ' kg</td><td>' + ebEsc(e.nomeAlimento) + '</td>' +
+                '<td>' + ebEsc(e.nomeArea) + (e.siglaArea ? ' (' + ebEsc(e.siglaArea) + ')' : '') + '</td>' +
+                '<td class="text-end text-nowrap">' + saldo + '</td>' +
+                '<td class="text-end">' + (temEstoque ? ebMoeda(e.precoCompra) : '—') + '</td>' +
+                '<td class="text-end text-nowrap">' + ebMoeda(e.precoEmbalador) + '/cx</td>' +
+                '<td>' + (e.ativo ? '<span class="badge bg-success">Ativa</span>' : '<span class="badge bg-secondary">Desativada</span>') + '</td>' +
+                '<td class="text-end text-nowrap">' +
+                '<button class="btn btn-sm btn-outline-primary" onclick="ebEditar(' + id + ')" title="Editar"><i class="fas fa-pen"></i></button> ' +
+                '<button class="btn btn-sm btn-outline-info" onclick="ebAbrirEntrada(' + id + ')" title="Entrada (compra)"' + (temEstoque && e.ativo ? '' : ' disabled') + '><i class="fas fa-arrow-down"></i></button> ' +
+                '<button class="btn btn-sm btn-outline-dark" onclick="ebAbrirMovimentos(' + id + ')" title="Movimentos"' + (temEstoque ? '' : ' disabled') + '><i class="fas fa-clock-rotate-left"></i></button> ' +
+                '<button class="btn btn-sm ' + (e.ativo ? 'btn-outline-secondary' : 'btn-outline-success') + '" onclick="ebAtivar(' + id + ',' + (!e.ativo) + ')">' +
+                (e.ativo ? 'Desativar' : 'Ativar') + '</button></td></tr>');
+        });
+    }).fail(function (xhr) { ebAlerta('#alerta', ebEsc(ebMsg(xhr, 'Erro ao carregar embalagens.'))); });
+}
+
+function ebPorId(id) { return ebLista.filter(function (x) { return x.idEmbalagem === id; })[0]; }
+
+function ebNovo() {
+    $('#ebAlertaForm').addClass('d-none');
+    $('#ebId').val('0');
+    $('#ebDescricao, #ebCodigo, #ebPeso, #ebEmbalador').val(''); $('#ebMinimo').val('0');
+    $('#ebCodigo').attr('placeholder', 'gerado da descrição');
+    $('#ebAlimento').val($('#ebFiltroAlimento').val() || ''); $('#ebArea').val($('#ebFiltroArea').val() || '');
+    $('#ebFornecedor').val('');
+    $('#ebFormTitulo').html('<i class="fas fa-box me-1"></i>Nova embalagem');
+    $('#modalEmbalagem').modal('show');
+}
+
+function ebEditar(id) {
+    var e = ebPorId(id); if (!e) return;
+    $('#ebAlertaForm').addClass('d-none');
+    $('#ebId').val(e.idEmbalagem);
+    $('#ebAlimento').val(String(e.idAlimento)); $('#ebArea').val(String(e.idArea));
+    $('#ebDescricao').val(e.descricao); $('#ebCodigo').val(e.codigo);
+    $('#ebPeso').val(exibirDecimalBR(e.pesoKg, 3).replace(/,?0+$/, ''));
+    $('#ebEmbalador').val(exibirDecimalBR(e.precoEmbalador, 2));
+    $('#ebMinimo').val(ebQtd(e.estoqueMinimo || 0));
+    $('#ebFornecedor').val(e.idFornecedor ? String(e.idFornecedor) : '');
+    $('#ebFormTitulo').html('<i class="fas fa-pen me-1"></i>Editar embalagem — ' + ebEsc(e.descricao));
+    $('#modalEmbalagem').modal('show');
+}
+
+function ebSalvar() {
+    var id = parseInt($('#ebId').val()) || 0, atual = ebPorId(id);
+    var num = function (sel) { var v = $.trim($(sel).val()); return v === '' ? null : lerDecimalBR(v); };
+    var $btn = $('#ebSalvar').prop('disabled', true);
+    ebPost('/ControllerEmbalagem', {
+        acao: 'salvar', target: 'ebAlertaForm', idEmbalagem: id,
+        idAlimento: parseInt($('#ebAlimento').val()) || 0, idArea: parseInt($('#ebArea').val()) || 0,
+        descricao: $.trim($('#ebDescricao').val()), codigo: $.trim($('#ebCodigo').val()),
+        pesoKg: num('#ebPeso'), precoEmbalador: num('#ebEmbalador'), estoqueMinimo: num('#ebMinimo'),
+        idFornecedor: parseInt($('#ebFornecedor').val()) || 0, ativo: atual ? atual.ativo : true
+    }).then(function (r) {
+        $('#modalEmbalagem').modal('hide');
+        mostrarAlerta(ebEsc(r.msg) + ' Código: <code>' + ebEsc(r.embalagem ? r.embalagem.codigo : '') + '</code>', 'success', '#alerta', 6000);
+        ebListar();
+    }, function (xhr) {
+        ebAlerta('#ebAlertaForm', ebEsc(ebMsg(xhr, 'Erro ao salvar a embalagem.')));
+    }).always(function () { $btn.prop('disabled', false); });
+}
+
+function ebAtivar(id, ativo) {
+    ebPost('/ControllerEmbalagem', { acao: 'ativar', idEmbalagem: id, ativo: !!ativo })
+        .then(function (r) { mostrarAlerta(ebEsc(r.msg), 'success', '#alerta'); ebListar(); },
+              function (xhr) { ebAlerta('#alerta', ebEsc(ebMsg(xhr, 'Erro ao alterar a situação.'))); });
+}
+
+function ebAbrirEntrada(id) {
+    var e = ebPorId(id); if (!e || e.idInsumo == null) return;
+    $('#ebAlertaEntrada').addClass('d-none');
+    $('#ebEntInsumo').val(e.idInsumo).data('emb', id);
+    $('#ebEntNome').text(e.descricao);
+    $('#ebEntSaldo').text(ebQtd(e.saldo) + ' cx'); $('#ebEntMedio').text(ebMoeda(e.precoCompra));
+    $('#ebEntFornecedor').val(e.idFornecedor ? String(e.idFornecedor) : '');
+    $('#ebEntQtd, #ebEntPreco, #ebEntObs').val(''); $('#ebEntPrevisao').text('');
+    $('#ebEntData').val(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10));
+    $('#modalEbEntrada').modal('show');
+}
+
+/** Prévia do preço médio ponderado depois da entrada (mesma conta do EstoqueMovimentoDAO). */
+function ebPreverMedio() {
+    var e = ebPorId($('#ebEntInsumo').data('emb')); if (!e) return;
+    var q = lerDecimalBR($('#ebEntQtd').val()), p = lerDecimalBR($('#ebEntPreco').val());
+    var s = Number(e.saldo || 0), m = Number(e.precoCompra || 0);
+    if (q <= 0 || $.trim($('#ebEntPreco').val()) === '') { $('#ebEntPrevisao').text(''); return; }
+    var novo = (s * m + q * p) / (s + q);
+    $('#ebEntPrevisao').html('Depois da entrada: <strong>' + ebQtd(s + q) + ' cx</strong> a preço médio <strong>' + ebMoeda(novo) + '</strong>.');
+}
+
+function ebSalvarEntrada() {
+    var $btn = $('#ebEntSalvar').prop('disabled', true);
+    ebPost('/ControllerEstoque', {
+        acao: 'entrada', idInsumo: parseInt($('#ebEntInsumo').val()) || 0,
+        quantidade: lerDecimalBR($('#ebEntQtd').val()), precoUnitario: $.trim($('#ebEntPreco').val()) === '' ? null : lerDecimalBR($('#ebEntPreco').val()),
+        idParceiro: parseInt($('#ebEntFornecedor').val()) || null, data: $('#ebEntData').val() || null,
+        observacao: $.trim($('#ebEntObs').val()) || null
+    }).then(function (r) {
+        $('#modalEbEntrada').modal('hide');
+        mostrarAlerta(ebEsc(r.msg), 'success', '#alerta');
+        ebListar();
+    }, function (xhr) {
+        ebAlerta('#ebAlertaEntrada', ebEsc(ebMsg(xhr, 'Erro ao registrar a entrada.')));
+    }).always(function () { $btn.prop('disabled', false); });
+}
+
+function ebAbrirMovimentos(id) {
+    var e = ebPorId(id); if (!e || e.idInsumo == null) return;
+    $('#ebMovNome').text(e.descricao);
+    $('#ebMovBody').html('<tr><td colspan="7" class="text-center text-muted py-3">Carregando…</td></tr>');
+    $('#modalEbMovimentos').modal('show');
+    $.getJSON(AGRO_CTX + '/ControllerEstoque', { acao: 'movimentos', idinsumo: e.idInsumo }, function (movs) {
+        if (!movs || !movs.length) { $('#ebMovBody').html('<tr><td colspan="7" class="text-center text-muted py-3">Sem movimentos.</td></tr>'); return; }
+        $('#ebMovBody').html(movs.map(function (m) {
+            var ent = m.tipo === 'ENTRADA';
+            return '<tr><td>' + formatarData(m.dataMov) + '</td>' +
+                '<td><span class="badge ' + (ent ? 'bg-info' : 'bg-warning text-dark') + '">' + (ent ? 'Entrada' : 'Saída') + '</span></td>' +
+                '<td class="text-end">' + ebQtd(m.quantidade) + '</td><td class="text-end">' + (m.precoUnitario != null ? ebMoeda(m.precoUnitario) : '—') + '</td>' +
+                '<td>' + ebEsc(m.parceiroNome || '—') + '</td><td class="text-end">' + ebQtd(m.saldoApos) + '</td><td class="small">' + ebEsc(m.observacao || '') + '</td></tr>';
+        }).join(''));
+    }).fail(function (xhr) { $('#ebMovBody').html('<tr><td colspan="7" class="text-danger">' + ebEsc(ebMsg(xhr, 'Erro ao carregar movimentos.')) + '</td></tr>'); });
+}
+
+function initEmbalagem() {
+    ['#ebPeso', '#ebEmbalador', '#ebMinimo', '#ebEntQtd', '#ebEntPreco'].forEach(function (s) { aplicarMascaraDecimal($(s)); });
+    $('#ebNovo').off('click').on('click', ebNovo);
+    $('#ebSalvar').off('click').on('click', ebSalvar);
+    $('#ebEntSalvar').off('click').on('click', ebSalvarEntrada);
+    $('#ebEntQtd, #ebEntPreco').off('input.eb').on('input.eb', ebPreverMedio);
+    $('#ebFiltroAlimento, #ebFiltroArea, #ebFiltroAtivo').off('change').on('change', ebListar);
+    $('#ebDescricao, #ebCodigo').off('input.eb').on('input.eb', function () {
+        var base = $.trim($('#ebCodigo').val()) || $('#ebDescricao').val();
+        $('#ebCodigo').attr('placeholder', ebNormCodigo($('#ebDescricao').val()) || 'gerado da descrição');
+        $('#ebCodigo').attr('title', base ? 'Será gravado como ' + ebNormCodigo(base) : '');
+    });
+    ebCarregarSelects().always(ebListar);
+}
+
+/* ========== embalagem.jsp init ========== */
+$(document).ready(function () {
+    if (!$('#ebTabela').length) return;
+    initEmbalagem();
+});
+
+/* ========================================================================================== */
+/* MÓDULO ROMANEIO — romaneio.jsp (lista, pagamentos em grupo) e cadastroRomaneio.jsp (MR1)    */
+/* ========================================================================================== */
+/* Venda das caixas embaladas de um lote a um parceiro comprador. Situação: ABERTO (falta preço)
+ * → PENDENTE (todos os itens com preço) → FINALIZADO (líquido pago); CANCELADO libera as caixas.
+ * O servidor (ControllerRomaneio) recalcula e valida tudo; aqui os cálculos são só a prévia ao vivo. */
+
+var RM_STATUS = {
+    ABERTO: { rot: 'Aberto', cls: 'bg-info text-dark' }, PENDENTE: { rot: 'Pendente', cls: 'bg-warning text-dark' },
+    FINALIZADO: { rot: 'Finalizado', cls: 'bg-success' }, CANCELADO: { rot: 'Cancelado', cls: 'bg-secondary' }
+};
+var RM_FORMAS_PAG = { DINHEIRO: 'Dinheiro', PIX: 'Pix', CHEQUE_PROPRIO: 'Cheque próprio', CHEQUE_TERCEIRO: 'Cheque de terceiros' };
+var RM_FORMAS_DESP = { FIXO: 'Valor fixo', PERCENTUAL_VENDA: '% da venda bruta', POR_CAIXA: 'R$ por caixa' };
+var rmLista = {};          // idRomaneio → romaneio da última listagem
+var rpPendentes = [];      // romaneios PENDENTES do parceiro no modal de pagamento
+
+function rmEsc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function rmMoeda(v) { return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function rmQtd(v) { return Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 }); }
+function rmNum(v) { var s = String(v == null ? '' : v).trim().replace(',', '.'); if (s === '') return null; var n = parseFloat(s); return isNaN(n) ? null : n; }
+function rmArred(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
+function rmHoje() { return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+function rmMsgXhr(xhr, padrao) { try { return JSON.parse(xhr.responseText).msg || padrao; } catch (e) { return padrao; } }
+function rmBadge(s) { var x = RM_STATUS[s] || { rot: s || '', cls: 'bg-secondary' }; return '<span class="badge ' + x.cls + '">' + rmEsc(x.rot) + '</span>'; }
+function rmAlerta(sel, msg, tipo) {
+    $(sel).removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert-' + (tipo || 'danger')).html(msg);
+}
+function rmPost(dados) {
+    return $.ajax({ url: AGRO_CTX + '/ControllerRomaneio', type: 'POST', contentType: 'application/json; charset=UTF-8',
+        data: JSON.stringify(dados), dataType: 'json' });
+}
+
+/* ---------- romaneio.jsp: lista e cards ---------- */
+function rmCarregarLista() {
+    $.getJSON(AGRO_CTX + '/ControllerRomaneio', function (lista) {
+        rmLista = {};
+        var tot = 0, canc = 0, bruto = 0, liq = 0, pend = 0, aReceber = 0, fin = 0, recebido = 0;
+        (lista || []).forEach(function (r) {
+            rmLista[r.idRomaneio] = r;
+            if (r.status === 'CANCELADO') { canc++; return; }
+            tot++; bruto += Number(r.valorBruto || 0); liq += Number(r.valorLiquido || 0); recebido += Number(r.valorPago || 0);
+            if (r.status === 'PENDENTE') { pend++; aReceber += Number(r.valorLiquido || 0) - Number(r.valorPago || 0); }
+            if (r.status === 'FINALIZADO') fin++;
+        });
+        $('#rmCardTotal').text(tot);
+        $('#rmCardTotalSub').text('Venda bruta ' + rmMoeda(bruto) + ' · líquida ' + rmMoeda(liq) + (canc ? ' · ' + canc + ' cancelado(s)' : ''));
+        $('#rmCardPendentes').text(pend);
+        $('#rmCardPendentesSub').text('A receber ' + rmMoeda(aReceber));
+        $('#rmCardFinalizados').text(fin);
+        $('#rmCardFinalizadosSub').text('Recebido ' + rmMoeda(recebido));
+
+        var filtro = $('#rmFiltroStatus').val();
+        var $b = $('#rmTabelaBody').empty();
+        var linhas = (lista || []).filter(function (r) { return !filtro || r.status === filtro; });
+        if (!linhas.length) { $b.append('<tr><td colspan="11" class="text-center text-muted py-3">Nenhum romaneio.</td></tr>'); return; }
+        linhas.forEach(function (r) {
+            var id = Number(r.idRomaneio), editavel = r.status === 'ABERTO' || r.status === 'PENDENTE';
+            var urlCad = AGRO_CTX + '/view/admin/cadastroRomaneio.jsp?id=' + id;
+            var acoes = editavel
+                ? '<a class="btn btn-sm btn-outline-primary ms-1" title="Editar" href="' + urlCad + '"><i class="fas fa-pen"></i></a>'
+                : '<a class="btn btn-sm btn-outline-secondary ms-1" title="Ver" href="' + urlCad + '"><i class="fas fa-eye"></i></a>';
+            if (r.status !== 'ABERTO' && r.status !== 'CANCELADO')
+                acoes += '<button class="btn btn-sm btn-outline-success ms-1" title="Pagamentos" onclick="rmHistorico(' + id + ')"><i class="fas fa-receipt"></i></button>';
+            if (r.status !== 'CANCELADO') acoes += rmBotoesDocumento(id);
+            if (editavel && Number(r.valorPago || 0) === 0)
+                acoes += '<button class="btn btn-sm btn-outline-danger ms-1" title="Cancelar" onclick="rmCancelar(' + id + ')"><i class="fas fa-ban"></i></button>';
+            $b.append('<tr><td class="fw-semibold">' + rmEsc(r.numero) + '</td><td>' + formatarData(r.dataEmissao) + '</td>' +
+                '<td>' + rmEsc(r.nomeParceiro || '—') + '</td>' +
+                '<td>' + rmEsc(r.siglaArea || r.nomeArea || '—') + ' / ' + rmEsc(r.nomeQuadra || '—') + '</td>' +
+                '<td>' + rmEsc(r.nomeAlimento || '—') + '</td>' +
+                '<td class="text-end">' + rmQtd(r.totalCaixas) + '</td>' +
+                '<td class="text-end">' + rmMoeda(r.valorBruto) + '</td>' +
+                '<td class="text-end">' + rmMoeda(r.valorLiquido) + '</td>' +
+                '<td class="text-end">' + rmMoeda(r.valorPago) + '</td>' +
+                '<td>' + rmBadge(r.status) + '</td><td class="text-end text-nowrap">' + acoes + '</td></tr>');
+        });
+    }).fail(function (xhr) { mostrarAlerta(rmMsgXhr(xhr, 'Erro ao carregar os romaneios.'), 'danger', '#alertaRomaneio'); });
+}
+
+/** Documento do romaneio (modelo do usuário): Visualizar (página de impressão, nova aba) e Baixar PDF. */
+function rmBotoesDocumento(id) {
+    return '<a class="btn btn-sm btn-outline-dark ms-1" title="Visualizar documento" target="_blank" rel="noopener" href="' +
+        AGRO_CTX + '/view/admin/romaneioDocumento.jsp?id=' + Number(id) + '"><i class="fas fa-file-lines"></i></a>' +
+        '<a class="btn btn-sm btn-outline-secondary ms-1" title="Baixar PDF" href="' + AGRO_CTX + '/ControllerRomaneio?pdf=' + Number(id) +
+        '"><i class="fas fa-file-pdf"></i></a>';
+}
+
+function rmCancelar(id) {
+    var r = rmLista[id]; if (!r) return;
+    if (!confirm('Cancelar o romaneio ' + r.numero + '? As caixas voltam para o saldo do lote.')) return;
+    rmPost({ acao: 'cancelar', idRomaneio: id, target: '#alertaRomaneio' })
+        .done(function (res) { mostrarAlerta(res.msg, 'success', '#alertaRomaneio'); rmCarregarLista(); })
+        .fail(function (xhr) { mostrarAlerta(rmMsgXhr(xhr, 'Não foi possível cancelar.'), 'danger', '#alertaRomaneio'); });
+}
+
+/* ---------- "Romaneio Cad.": escolha do lote ---------- */
+function rmAbrirLote() {
+    $('#rmLoteAlerta').addClass('d-none');
+    $('#rmSelLote').html('<option value="">Carregando…</option>');
+    $('#modalRmLote').modal('show');
+    $.getJSON(AGRO_CTX + '/ControllerRomaneio?lotes=1', function (lotes) {
+        if (!lotes || !lotes.length) {
+            $('#rmSelLote').html('<option value="">Nenhuma colheita processada com caixas a romanear</option>');
+            return;
+        }
+        $('#rmSelLote').html('<option value="">Selecione</option>' + lotes.map(function (l) {
+            var saldo = Number(l.embaladas || 0) - Number(l.romaneadas || 0);
+            return '<option value="' + Number(l.idLote) + '">' + rmEsc((l.numeroDiario || '#' + l.idLote) + ' — ' + formatarData(l.dataColheita)
+                + ' — ' + (l.nomeQuadra || '—') + ' (' + (l.siglaArea || l.nomeArea || '') + ') — ' + (l.nomeAlimento || '')
+                + ' — ' + rmQtd(saldo) + ' de ' + rmQtd(l.embaladas) + ' cx a romanear') + '</option>';
+        }).join(''));
+    }).fail(function (xhr) { rmAlerta('#rmLoteAlerta', rmEsc(rmMsgXhr(xhr, 'Erro ao carregar as colheitas.'))); });
+}
+
+/* ---------- Pagamento em grupo ---------- */
+function rpAbrir() {
+    $('#rpAlerta').addClass('d-none');
+    $('#rpData').val(rmHoje()); $('#rpForma').val('DINHEIRO'); $('#rpValor, #rpBanco, #rpNumeroCheque, #rpEmitente, #rpBomPara, #rpObservacao').val('');
+    rpFormaMudou();
+    rpPendentes = []; rpRenderPendentes();
+    $('#rpParceiro').html('<option value="">Carregando…</option>');
+    $('#rpConfirmar').prop('disabled', false);
+    $('#modalRmPagamento').modal('show');
+    $.getJSON(AGRO_CTX + '/ControllerRomaneio?parceiros=1', function (ps) {
+        var comPend = (ps || []).filter(function (p) { return p.qtdPendentes > 0; });
+        if (!comPend.length) { $('#rpParceiro').html('<option value="">Nenhum parceiro com romaneio pendente</option>'); return; }
+        $('#rpParceiro').html('<option value="">Selecione</option>' + comPend.map(function (p) {
+            return '<option value="' + Number(p.idParceiro) + '">' + rmEsc(p.nome + ' — ' + p.qtdPendentes + ' pendente(s), saldo ' + rmMoeda(p.saldoPendente)) + '</option>';
+        }).join(''));
+    }).fail(function (xhr) { rmAlerta('#rpAlerta', rmEsc(rmMsgXhr(xhr, 'Erro ao carregar os parceiros.'))); });
+}
+
+function rpFormaMudou() {
+    var f = $('#rpForma').val();
+    $('#rpChequeCampos').toggleClass('d-none', f.indexOf('CHEQUE') !== 0);
+    $('#rpEmitenteCol').toggleClass('d-none', f !== 'CHEQUE_TERCEIRO');
+}
+
+function rpCarregarPendentes() {
+    var id = $('#rpParceiro').val();
+    rpPendentes = []; rpRenderPendentes();
+    if (!id) return;
+    $.getJSON(AGRO_CTX + '/ControllerRomaneio?pendentes=' + encodeURIComponent(id), function (lista) {
+        rpPendentes = lista || [];
+        rpRenderPendentes();
+        if (rmNum($('#rpValor').val())) rpDistribuir();
+    }).fail(function (xhr) { rmAlerta('#rpAlerta', rmEsc(rmMsgXhr(xhr, 'Erro ao carregar os romaneios do parceiro.'))); });
+}
+
+function rpRenderPendentes() {
+    var $b = $('#rpBody').empty();
+    if (!rpPendentes.length) {
+        $b.append('<tr><td colspan="7" class="text-center text-muted py-2">' + ($('#rpParceiro').val() ? 'Nenhum romaneio pendente.' : 'Escolha o parceiro.') + '</td></tr>');
+    }
+    rpPendentes.forEach(function (r, i) {
+        var saldo = rmArred(Number(r.valorLiquido || 0) - Number(r.valorPago || 0));
+        $b.append('<tr><td class="fw-semibold">' + rmEsc(r.numero) + '</td><td>' + formatarData(r.dataEmissao) + '</td>' +
+            '<td>' + rmEsc(r.nomeQuadra || '—') + '</td>' +
+            '<td class="text-end">' + rmMoeda(r.valorLiquido) + '</td><td class="text-end">' + rmMoeda(r.valorPago) + '</td>' +
+            '<td class="text-end">' + rmMoeda(saldo) + '</td>' +
+            '<td><input type="number" class="form-control form-control-sm text-end rp-aplicar" min="0" step="0.01" data-i="' + i + '" data-saldo="' + saldo + '"></td></tr>');
+    });
+    rpTotais();
+}
+
+/** Distribui o valor do pagamento do romaneio mais antigo para o mais novo, até o saldo de cada um. */
+function rpDistribuir() {
+    var resto = rmArred(rmNum($('#rpValor').val()) || 0);
+    $('.rp-aplicar').each(function () {
+        var saldo = Number($(this).data('saldo')), ap = rmArred(Math.min(saldo, resto));
+        $(this).val(ap > 0 ? ap.toFixed(2) : '');
+        resto = rmArred(resto - Math.max(ap, 0));
+    });
+    rpTotais();
+}
+
+function rpTotais() {
+    var tot = 0, totSaldo = 0, ok = true;
+    $('.rp-aplicar').each(function () {
+        var v = rmNum($(this).val()) || 0, saldo = Number($(this).data('saldo'));
+        totSaldo += saldo;
+        var inval = v < 0 || v > saldo + 0.0001;
+        $(this).toggleClass('is-invalid', inval); if (inval) ok = false;
+        tot += v;
+    });
+    tot = rmArred(tot);
+    $('#rpTotalSaldo').text(rmMoeda(totSaldo));
+    $('#rpTotalDistribuido').text(rmMoeda(tot));
+    var valor = rmArred(rmNum($('#rpValor').val()) || 0), dif = rmArred(valor - tot);
+    var $d = $('#rpDiferenca').removeClass('text-success text-danger');
+    if (!rpPendentes.length || !valor) $d.text('');
+    else if (!ok) $d.addClass('text-danger').text('Há romaneio com valor acima do saldo.');
+    else if (dif > 0) $d.addClass('text-danger').text('Falta distribuir ' + rmMoeda(dif) + (valor > totSaldo ? ' (o valor passa do saldo total do parceiro).' : '.'));
+    else if (dif < 0) $d.addClass('text-danger').text('Distribuído ' + rmMoeda(-dif) + ' a mais que o valor do pagamento.');
+    else $d.addClass('text-success').text('Distribuição confere com o valor do pagamento.');
+}
+
+function rpConfirmar() {
+    var itens = [];
+    $('.rp-aplicar').each(function () {
+        var v = rmNum($(this).val());
+        if (v) itens.push({ idRomaneio: rpPendentes[Number($(this).data('i'))].idRomaneio, valor: v.toFixed(2) });
+    });
+    var dados = {
+        acao: 'pagar', target: '#rpAlerta', idParceiro: Number($('#rpParceiro').val() || 0), data: $('#rpData').val(),
+        forma: $('#rpForma').val(), valor: $('#rpValor').val(), banco: $('#rpBanco').val(), numeroCheque: $('#rpNumeroCheque').val(),
+        emitente: $('#rpEmitente').val(), bomPara: $('#rpBomPara').val(), observacao: $('#rpObservacao').val(), itens: itens
+    };
+    if (!dados.idParceiro) { rmAlerta('#rpAlerta', 'Escolha o parceiro.'); return; }
+    if (!rmNum(dados.valor)) { rmAlerta('#rpAlerta', 'Informe o valor do pagamento.'); return; }
+    $('#rpConfirmar').prop('disabled', true);
+    rmPost(dados).done(function (res) {
+        $('#modalRmPagamento').modal('hide');
+        mostrarAlerta(res.msg, 'success', '#alertaRomaneio');
+        rmCarregarLista();
+    }).fail(function (xhr) {
+        rmAlerta('#rpAlerta', rmEsc(rmMsgXhr(xhr, 'Não foi possível registrar o pagamento.')));
+        var corpo = $('#modalRmPagamento .modal-body')[0]; if (corpo) corpo.scrollTop = 0;
+    }).always(function () { $('#rpConfirmar').prop('disabled', false); });
+}
+
+/* ---------- Histórico de pagamentos de um romaneio (estorno) ---------- */
+function rmHistorico(id) {
+    var r = rmLista[id]; if (!r) return;
+    $('#rhAlerta').addClass('d-none');
+    $('#rhNumero').text(r.numero);
+    var saldo = Number(r.valorLiquido || 0) - Number(r.valorPago || 0);
+    $('#rhResumo').html('<div class="col-6 col-md-3">Parceiro<br><b>' + rmEsc(r.nomeParceiro || '—') + '</b></div>' +
+        '<div class="col-6 col-md-3">Líquido<br><b>' + rmMoeda(r.valorLiquido) + '</b></div>' +
+        '<div class="col-6 col-md-3">Pago<br><b>' + rmMoeda(r.valorPago) + '</b></div>' +
+        '<div class="col-6 col-md-3">Saldo<br><b>' + rmMoeda(saldo) + '</b> ' + rmBadge(r.status) + '</div>');
+    $('#rhBody').html('<tr><td colspan="6" class="text-muted">Carregando…</td></tr>');
+    $('#modalRmHistorico').modal('show');
+    $.getJSON(AGRO_CTX + '/ControllerRomaneio?pagamentos=' + Number(id), function (lista) {
+        var $b = $('#rhBody').empty();
+        if (!lista || !lista.length) { $b.append('<tr><td colspan="6" class="text-center text-muted py-2">Nenhum pagamento.</td></tr>'); return; }
+        lista.forEach(function (p) {
+            var det = [];
+            if (p.banco) det.push('Banco ' + p.banco);
+            if (p.numeroCheque) det.push('nº ' + p.numeroCheque);
+            if (p.emitente) det.push('emitente ' + p.emitente);
+            if (p.bomPara) det.push('bom para ' + formatarData(p.bomPara));
+            if (p.observacao) det.push(p.observacao);
+            var outros = (p.itens || []).filter(function (i) { return i.idRomaneio !== Number(id); });
+            var detHtml = rmEsc(det.join(' · '));
+            if (outros.length) detHtml += '<div class="small text-muted">Dividido com: ' + outros.map(function (i) { return rmEsc(i.numero) + ' (' + rmMoeda(i.valor) + ')'; }).join(', ') + '</div>';
+            // V38: estornado fica no histórico, riscado, com quando, quem e por quê (não conta no pago).
+            var est = !!p.estornadoEm, risco = est ? ' text-decoration-line-through text-muted' : '';
+            var estHtml = est ? '<div class="small text-danger mt-1"><span class="badge bg-danger me-1">Estornado</span>em ' + rmEsc(p.estornadoEm) +
+                (p.estornadoPor ? ' por ' + rmEsc(p.estornadoPor) : '') + ' — motivo: ' + rmEsc(p.motivoEstorno || '') + '</div>' : '';
+            var acao = est ? '<span class="text-muted small">—</span>'
+                : '<button class="btn btn-sm btn-outline-danger" onclick="rmEstornarAbrir(' + Number(p.idPagamento) + ',' + Number(id) + ',' + (outros.length) + ')">' +
+                  '<i class="fas fa-rotate-left me-1"></i>Estornar</button>';
+            $b.append('<tr' + (est ? ' class="table-light"' : '') + '><td class="' + risco + '">' + formatarData(p.dataPagamento) + '</td>' +
+                '<td class="' + risco + '">' + rmEsc(RM_FORMAS_PAG[p.forma] || p.forma) + '</td>' +
+                '<td class="small"><span class="' + risco + '">' + (detHtml || '—') + '</span>' + estHtml + '</td>' +
+                '<td class="text-end' + risco + '">' + rmMoeda(p.valor) + '</td>' +
+                '<td class="text-end fw-semibold' + risco + '">' + rmMoeda(p.valorNoRomaneio) + '</td>' +
+                '<td class="text-end">' + acao + '</td></tr>');
+            if (!est) $b.append('<tr class="d-none rh-estorno" data-pag="' + Number(p.idPagamento) + '"><td colspan="6" class="bg-light">' +
+                '<div class="small mb-1">' + (outros.length ? 'Este pagamento também foi distribuído para ' + outros.length + ' outro(s) romaneio(s), que também serão estornados. ' : '') +
+                'O pagamento fica no histórico como estornado e o romaneio volta para Pendente.</div>' +
+                '<div class="d-flex gap-2"><input type="text" class="form-control form-control-sm rh-motivo" maxlength="200" placeholder="Motivo do estorno (obrigatório)">' +
+                '<button class="btn btn-sm btn-danger text-nowrap rh-confirmar">Confirmar estorno</button>' +
+                '<button class="btn btn-sm btn-secondary rh-voltar">Cancelar</button></div></td></tr>');
+        });
+        $b.find('.rh-voltar').on('click', function () { $(this).closest('tr').addClass('d-none'); });
+        $b.find('.rh-confirmar').on('click', function () {
+            var $tr = $(this).closest('tr');
+            rmEstornar(Number($tr.data('pag')), Number(id), $tr.find('.rh-motivo').val());
+        });
+    }).fail(function (xhr) { rmAlerta('#rhAlerta', rmEsc(rmMsgXhr(xhr, 'Erro ao carregar os pagamentos.'))); });
+}
+
+/** Abre, abaixo do pagamento, a linha que pede o motivo do estorno. */
+function rmEstornarAbrir(idPagamento) {
+    $('#rhBody .rh-estorno').addClass('d-none');
+    var $tr = $('#rhBody .rh-estorno[data-pag="' + Number(idPagamento) + '"]').removeClass('d-none');
+    $tr.find('.rh-motivo').val('').removeClass('is-invalid').trigger('focus');
+}
+
+function rmEstornar(idPagamento, idRomaneio, motivo) {
+    motivo = String(motivo || '').trim();
+    if (!motivo) {
+        $('#rhBody .rh-estorno[data-pag="' + Number(idPagamento) + '"] .rh-motivo').addClass('is-invalid').trigger('focus');
+        rmAlerta('#rhAlerta', 'Informe o motivo do estorno.');
+        return;
+    }
+    rmPost({ acao: 'estornar', idPagamento: idPagamento, motivo: motivo, target: '#rhAlerta' }).done(function (res) {
+        $.getJSON(AGRO_CTX + '/ControllerRomaneio', function (lista) {
+            (lista || []).forEach(function (r) { rmLista[r.idRomaneio] = r; });
+            rmHistorico(idRomaneio);
+            rmAlerta('#rhAlerta', rmEsc(res.msg), 'success');
+        });
+        rmCarregarLista();
+    }).fail(function (xhr) { rmAlerta('#rhAlerta', rmEsc(rmMsgXhr(xhr, 'Não foi possível estornar.'))); });
+}
+
+function initRomaneio() {
+    rmCarregarLista();
+    $('#rmFiltroStatus').off('change').on('change', rmCarregarLista);
+    $('#btnRmCadastrar').off('click').on('click', rmAbrirLote);
+    $('#btnRmContinuar').off('click').on('click', function () {
+        var id = $('#rmSelLote').val();
+        if (!id) { rmAlerta('#rmLoteAlerta', 'Selecione a colheita.'); return; }
+        window.location.href = AGRO_CTX + '/view/admin/cadastroRomaneio.jsp?lote=' + encodeURIComponent(id);
+    });
+    $('#btnRmPagamento').off('click').on('click', rpAbrir);
+    $('#rpParceiro').off('change').on('change', rpCarregarPendentes);
+    $('#rpForma').off('change').on('change', rpFormaMudou);
+    $('#rpValor').off('input').on('input', function () { rpDistribuir(); });
+    $('#rpDistribuir').off('click').on('click', rpDistribuir);
+    $('#rpBody').off('input', '.rp-aplicar').on('input', '.rp-aplicar', rpTotais);
+    $('#rpConfirmar').off('click').on('click', rpConfirmar);
+}
+
+/* ---------- cadastroRomaneio.jsp (passo MR1): ?lote=<idLote> (novo) ou ?id=<idromaneio> (edição) ---------- */
+var crCtx = null;          // resposta de ?contexto=1
+var crDespesas = [];       // despesas de venda em edição (sem a linha automática de embalagem)
+var crSomenteLeitura = false;
+/** Transporte e nota fiscal (V37): [id do campo na tela, propriedade do romaneio]. */
+var CR_CAMPOS_TRANSPORTE = [['crNotaFiscal', 'notaFiscal'], ['crSerieNf', 'serieNf'], ['crTransportadora', 'transportadora'],
+    ['crTransportadoraDoc', 'transportadoraDoc'], ['crMotoristaCpf', 'motoristaCpf'], ['crMotoristaCnh', 'motoristaCnh'],
+    ['crPlacaCarreta', 'placaCarreta'], ['crUfVeiculo', 'ufVeiculo'], ['crTipoVeiculo', 'tipoVeiculo']];
+
+function initCadastroRomaneio() {
+    var qs = new URLSearchParams(window.location.search);
+    var id = qs.get('id'), lote = qs.get('lote');
+    if (!id && !lote) { rmAlerta('#alertaCadRomaneio', 'Abra esta página pela lista de romaneios ou pela Colheita (falta o lote).'); $('#crSalvar').prop('disabled', true); return; }
+    var url = AGRO_CTX + '/ControllerRomaneio?contexto=1&' + (id ? 'id=' + encodeURIComponent(id) : 'lote=' + encodeURIComponent(lote));
+    $.getJSON(url, function (ctx) { crCtx = ctx; crMontar(); })
+        .fail(function (xhr) { rmAlerta('#alertaCadRomaneio', rmEsc(rmMsgXhr(xhr, 'Erro ao carregar o romaneio.'))); $('#crSalvar').prop('disabled', true); });
+}
+
+function crMontar() {
+    var L = crCtx.lote, r = crCtx.romaneio || null;
+    $('#crDiario').text(L.numeroDiario || '#' + L.idLote);
+    $('#crDataColheita').text(formatarData(L.dataColheita));
+    $('#crArea').text((L.nomeArea || '—') + (L.siglaArea ? ' (' + L.siglaArea + ')' : ''));
+    $('#crTalhao').text(L.nomeQuadra || '—');
+    $('#crAlimento').text(L.nomeAlimento || '—');
+    if (crCtx.safra) $('#crSafra').removeClass('text-danger').text(crCtx.safra.nome + ' (' + crCtx.safra.status + ')');
+    else $('#crSafra').addClass('text-danger').text('Nenhuma safra cobre o talhão na data da colheita — cadastre a safra antes de salvar.');
+    $('#crTitulo').text(r ? 'Romaneio ' + r.numero : 'Novo romaneio');
+    $('#crStatusBadge').html(r ? rmBadge(r.status) : '');
+    // Documento (Visualizar / Baixar PDF) só depois de salvo e se não estiver cancelado.
+    var temDoc = !!r && r.status !== 'CANCELADO';
+    $('#crDocBotoes').toggleClass('d-none', !temDoc);
+    if (temDoc) {
+        $('#crDocVer').attr('href', AGRO_CTX + '/view/admin/romaneioDocumento.jsp?id=' + Number(r.idRomaneio));
+        $('#crDocPdf').attr('href', AGRO_CTX + '/ControllerRomaneio?pdf=' + Number(r.idRomaneio));
+    }
+    document.title = 'Agro - ' + (r ? 'Romaneio ' + r.numero : 'Novo romaneio');
+    if (!r && L.status !== 'PROCESSADO' && L.status !== 'FINALIZADO')
+        rmAlerta('#alertaCadRomaneio', 'Este lote ainda não está Processado (situação ' + rmEsc(L.status) + '): o romaneio não poderá ser salvo.', 'warning');
+
+    $('#crParceiro').html('<option value="">Selecione</option>' + (crCtx.parceiros || []).map(function (p) {
+        return '<option value="' + Number(p.idParceiro) + '">' + rmEsc(p.nome) + '</option>';
+    }).join(''));
+    if (r) $('#crParceiro').val(String(r.idParceiro));
+    var hoje = rmHoje();
+    $('#crDataEmissao').attr('min', L.dataColheita).val(r ? r.dataEmissao : (L.dataColheita > hoje ? L.dataColheita : hoje));
+    $('#crMotorista').val(r ? r.motorista || '' : '');
+    $('#crPlaca').val(r ? r.placa || '' : '');
+    $('#crObservacao').val(r ? r.observacao || '' : '');
+    CR_CAMPOS_TRANSPORTE.forEach(function (c) { $('#' + c[0]).val(r ? r[c[1]] || '' : ''); });
+
+    // Itens: uma linha por classificação × embalagem embalada no lote.
+    var porChave = {};
+    if (r) (r.itens || []).forEach(function (i) { porChave[i.idClassificacao + ':' + i.idEmbalagem] = i; });
+    var $b = $('#crItensBody').empty();
+    var classes = crCtx.classificacoes || [], embs = crCtx.embalagens || [];
+    if (!classes.length) $b.append('<tr><td colspan="5" class="text-danger small">O alimento do lote não tem classificações cadastradas (Produção → Alimento).</td></tr>');
+    else if (!embs.length) $b.append('<tr><td colspan="5" class="text-danger small">O lote não tem caixas embaladas (Processar na Colheita e Estoque).</td></tr>');
+    classes.forEach(function (c) {
+        embs.forEach(function (e, ie) {
+            var it = porChave[c.idClassificacao + ':' + e.idEmbalagem];
+            $b.append('<tr' + (ie === 0 ? ' class="border-top border-2"' : '') + ' data-classe="' + Number(c.idClassificacao) + '" data-emb="' + Number(e.idEmbalagem) + '">' +
+                '<td>' + (ie === 0 ? '<b>' + rmEsc(c.nome) + '</b>' : '<span class="text-muted small">' + rmEsc(c.nome) + '</span>') + '</td>' +
+                '<td>' + rmEsc(e.descricao) + ' <span class="text-muted small">' + rmQtd(e.pesoKg) + ' kg</span></td>' +
+                '<td><input type="number" class="form-control form-control-sm text-end cr-cx" min="0" step="1" value="' + (it ? Number(it.caixas) : '') + '"></td>' +
+                '<td><input type="number" class="form-control form-control-sm text-end cr-preco" min="0" step="0.01" value="' + (it && it.precoUnitario != null ? Number(it.precoUnitario) : '') + '"></td>' +
+                '<td class="text-end cr-valor">—</td></tr>');
+        });
+    });
+
+    // Despesas: na edição, as gravadas no romaneio (snapshot); no cadastro, as do cadastro com "Usar no Romaneio".
+    if (r) {
+        crDespesas = (r.despesas || []).filter(function (d) { return d.formaCalculo !== 'EMBALAGEM'; }).map(function (d) {
+            return { idDespesasCusto: d.idDespesasCusto || null, descricao: d.descricao, formaCalculo: d.formaCalculo,
+                percentual: d.percentual, valorUnitario: d.valorUnitario, valor: d.valor };
+        });
+    } else {
+        crDespesas = (crCtx.despesasRomaneio || []).map(crDespesaDoCadastro);
+    }
+    $('#crDespesaIncluir').html('<option value="">Incluir outra despesa…</option>' + (crCtx.despesasCadastro || []).map(function (d) {
+        return '<option value="' + Number(d.iddespesascusto) + '">' + rmEsc(d.despesascusto) + ' — ' + rmEsc(RM_FORMAS_DESP[d.formaCalculo || 'FIXO']) + '</option>';
+    }).join(''));
+    crRenderDespesas();
+
+    crSomenteLeitura = !!r && (r.status === 'FINALIZADO' || r.status === 'CANCELADO');
+    $('#crPagina').find('input, select, button').not('a').prop('disabled', crSomenteLeitura);
+    $('#crSalvar').toggleClass('d-none', crSomenteLeitura);
+    if (crSomenteLeitura) rmAlerta('#alertaCadRomaneio', 'Romaneio ' + (r.status === 'FINALIZADO' ? 'finalizado (pago por inteiro)' : 'cancelado') + ': somente leitura.', 'info');
+    crRecalcular();
+}
+
+function crDespesaDoCadastro(d) {
+    var f = d.formaCalculo || 'FIXO', v = Number(d.valordespesascustos || 0);
+    return { idDespesasCusto: d.iddespesascusto, descricao: d.despesascusto, formaCalculo: f,
+        percentual: f === 'PERCENTUAL_VENDA' ? v : null, valorUnitario: f === 'POR_CAIXA' ? v : null, valor: f === 'FIXO' ? v : null };
+}
+
+function crRenderDespesas() {
+    // Sem a linha "Custo de embalagem": desde 02/11 é custo de produção (diário de Processamento).
+    var $b = $('#crDespesasBody').empty();
+    if (!crDespesas.length) $b.append('<tr><td colspan="5" class="text-center text-muted small py-2">Nenhuma despesa de venda.</td></tr>');
+    crDespesas.forEach(function (d, i) {
+        var param = '';
+        if (d.formaCalculo === 'PERCENTUAL_VENDA')
+            param = '<div class="input-group input-group-sm"><input type="number" class="form-control text-end cr-dp" data-i="' + i + '" data-campo="percentual" min="0" max="100" step="0.01" value="' + (d.percentual != null ? Number(d.percentual) : '') + '"><span class="input-group-text">%</span></div>';
+        else if (d.formaCalculo === 'POR_CAIXA')
+            param = '<div class="input-group input-group-sm"><span class="input-group-text">R$/cx</span><input type="number" class="form-control text-end cr-dp" data-i="' + i + '" data-campo="valorUnitario" min="0" step="0.01" value="' + (d.valorUnitario != null ? Number(d.valorUnitario) : '') + '"></div>';
+        var valor = d.formaCalculo === 'FIXO'
+            ? '<input type="number" class="form-control form-control-sm text-end cr-dp" data-i="' + i + '" data-campo="valor" min="0" step="0.01" value="' + (d.valor != null ? Number(d.valor) : '') + '">'
+            : '<span class="cr-dp-valor" data-i="' + i + '">R$ 0,00</span>';
+        $b.append('<tr><td>' + rmEsc(d.descricao) + '</td><td class="small">' + rmEsc(RM_FORMAS_DESP[d.formaCalculo] || d.formaCalculo) + '</td>' +
+            '<td class="text-end">' + param + '</td><td class="text-end">' + valor + '</td>' +
+            '<td><button type="button" class="btn btn-sm btn-link text-danger p-0 cr-dp-remover" data-i="' + i + '" title="Remover"><i class="fas fa-xmark"></i></button></td></tr>');
+    });
+}
+
+function crIncluirDespesa() {
+    var id = Number($('#crDespesaIncluir').val() || 0);
+    if (!id) return;
+    var d = (crCtx.despesasCadastro || []).filter(function (x) { return Number(x.iddespesascusto) === id; })[0];
+    if (!d) return;
+    if (crDespesas.some(function (x) { return Number(x.idDespesasCusto) === id; })) { rmAlerta('#alertaCadRomaneio', 'Essa despesa já está no romaneio.', 'warning'); return; }
+    crDespesas.push(crDespesaDoCadastro(d));
+    $('#crDespesaIncluir').val('');
+    crRenderDespesas(); crRecalcular();
+}
+
+/** Prévia ao vivo: itens, saldo de caixas por embalagem, despesas, bruto, líquido e situação. */
+function crRecalcular() {
+    if (!crCtx) return;
+    var embs = crCtx.embalagens || [], porEmb = {}, totalCx = 0, bruto = 0, nItens = 0, todosComPreco = true;
+    $('#crItensBody tr[data-emb]').each(function () {
+        var cx = rmNum($(this).find('.cr-cx').val()), preco = rmNum($(this).find('.cr-preco').val());
+        var $v = $(this).find('.cr-valor');
+        if (!cx || cx <= 0) { $v.text('—'); return; }
+        nItens++; totalCx += cx;
+        var emb = Number($(this).data('emb')); porEmb[emb] = (porEmb[emb] || 0) + cx;
+        if (preco == null) { todosComPreco = false; $v.html('<span class="text-muted small">sem preço</span>'); return; }
+        var v = rmArred(cx * preco); bruto += v; $v.text(rmMoeda(v));
+    });
+    bruto = rmArred(bruto);
+    $('#crTotalCaixas').text(rmQtd(totalCx));
+    $('#crTotalBruto').text(rmMoeda(bruto));
+
+    // Saldo por embalagem (embaladas − outros romaneios − este).
+    var $s = $('#crSaldoBody').empty(), excesso = false, todosZero = embs.length > 0, semSaldoAntes = embs.length > 0;
+    embs.forEach(function (e) {
+        var deste = porEmb[e.idEmbalagem] || 0, disp = Number(e.embaladas || 0) - Number(e.outrosRomaneios || 0), saldo = rmArred(disp - deste);
+        if (saldo < 0) excesso = true;
+        if (saldo !== 0) todosZero = false;
+        if (disp > 0) semSaldoAntes = false;
+        $s.append('<tr><td>' + rmEsc(e.descricao) + '</td><td class="text-end">' + rmQtd(e.embaladas) + '</td>' +
+            '<td class="text-end">' + rmQtd(e.outrosRomaneios) + '</td><td class="text-end">' + rmQtd(deste) + '</td>' +
+            '<td class="text-end fw-semibold ' + (saldo < 0 ? 'text-danger' : saldo === 0 ? 'text-success' : '') + '">' + rmQtd(saldo) + '</td></tr>');
+    });
+    var $info = $('#crSaldoInfo').removeClass('text-danger text-success text-muted');
+    if (excesso) $info.addClass('text-danger').html('<i class="fas fa-triangle-exclamation me-1"></i>Caixas acima do embalado em alguma embalagem.');
+    else if (semSaldoAntes && !nItens) $info.addClass('text-muted').html('O lote já está totalmente romaneado.');
+    else if (todosZero) $info.addClass('text-success').html('<i class="fas fa-circle-check me-1"></i>Com este romaneio o lote fica <b>totalmente romaneado</b>.');
+    else $info.addClass('text-muted').text('O saldo continua disponível para outros romaneios do lote.');
+
+    // Despesas.
+    var totalDesp = 0;
+    crDespesas.forEach(function (d, i) {
+        var v = 0;
+        if (d.formaCalculo === 'PERCENTUAL_VENDA') v = rmArred(bruto * Number(d.percentual || 0) / 100);
+        else if (d.formaCalculo === 'POR_CAIXA') v = rmArred(totalCx * Number(d.valorUnitario || 0));
+        else v = rmArred(Number(d.valor || 0));
+        $('.cr-dp-valor[data-i="' + i + '"]').text(rmMoeda(v));
+        totalDesp += v;
+    });
+    totalDesp = rmArred(totalDesp);
+    var liquido = rmArred(bruto - totalDesp), pago = crCtx.romaneio ? Number(crCtx.romaneio.valorPago || 0) : 0;
+    $('#crTotalDespesas, #crResDespesas').text(rmMoeda(totalDesp));
+    $('#crResBruto').text(rmMoeda(bruto));
+    $('#crResLiquido').text(rmMoeda(liquido)).toggleClass('text-danger', liquido < 0);
+    $('#crResPago').text(rmMoeda(pago)).toggleClass('text-danger fw-semibold', pago > 0 && liquido < pago);
+    var st = !nItens ? null : !todosComPreco ? 'ABERTO' : (pago > 0 && rmArred(liquido - pago) === 0 ? 'FINALIZADO' : 'PENDENTE');
+    $('#crResStatus').html(st ? rmBadge(st) : '<span class="text-muted">—</span>');
+}
+
+function crSalvar() {
+    if (crSomenteLeitura || !crCtx) return;
+    var r = crCtx.romaneio || null, itens = [];
+    $('#crItensBody tr[data-emb]').each(function () {
+        var cx = rmNum($(this).find('.cr-cx').val());
+        if (!cx || cx <= 0) return;
+        var preco = rmNum($(this).find('.cr-preco').val());
+        itens.push({ idClassificacao: Number($(this).data('classe')), idEmbalagem: Number($(this).data('emb')), caixas: cx, precoUnitario: preco });
+    });
+    var dados = {
+        acao: 'salvar', target: '#alertaCadRomaneio', idRomaneio: r ? r.idRomaneio : 0, idLote: crCtx.lote.idLote,
+        idParceiro: Number($('#crParceiro').val() || 0), dataEmissao: $('#crDataEmissao').val(),
+        motorista: $('#crMotorista').val(), placa: $('#crPlaca').val(), observacao: $('#crObservacao').val(),
+        notaFiscal: $('#crNotaFiscal').val(), serieNf: $('#crSerieNf').val(), transportadora: $('#crTransportadora').val(),
+        transportadoraDoc: $('#crTransportadoraDoc').val(), motoristaCpf: $('#crMotoristaCpf').val(), motoristaCnh: $('#crMotoristaCnh').val(),
+        placaCarreta: $('#crPlacaCarreta').val(), ufVeiculo: $('#crUfVeiculo').val(), tipoVeiculo: $('#crTipoVeiculo').val(),
+        itens: itens, despesas: crDespesas
+    };
+    if (!dados.idParceiro) { rmAlerta('#alertaCadRomaneio', 'Escolha o parceiro comprador.'); window.scrollTo(0, 0); return; }
+    if (!itens.length) { rmAlerta('#alertaCadRomaneio', 'Informe as caixas de pelo menos uma classificação.'); window.scrollTo(0, 0); return; }
+    $('#crSalvar').prop('disabled', true);
+    rmPost(dados).done(function (res) {
+        var salvo = res.romaneio;
+        if (window.history && history.replaceState) history.replaceState(null, '', AGRO_CTX + '/view/admin/cadastroRomaneio.jsp?id=' + Number(salvo.idRomaneio));
+        $.getJSON(AGRO_CTX + '/ControllerRomaneio?contexto=1&id=' + Number(salvo.idRomaneio), function (ctx) {
+            crCtx = ctx; crMontar();
+            rmAlerta('#alertaCadRomaneio', rmEsc(res.msg) + ' <a href="' + AGRO_CTX + '/view/admin/romaneio.jsp" class="alert-link">Voltar aos romaneios</a>', 'success');
+            window.scrollTo(0, 0);
+        });
+    }).fail(function (xhr) {
+        rmAlerta('#alertaCadRomaneio', rmEsc(rmMsgXhr(xhr, 'Não foi possível salvar o romaneio.')));
+        window.scrollTo(0, 0);
+    }).always(function () { if (!crSomenteLeitura) $('#crSalvar').prop('disabled', false); });
+}
+
+function initCadastroRomaneioEventos() {
+    $('#crItensBody').off('input', 'input').on('input', 'input', crRecalcular);
+    $('#crDespesasBody').off('input', '.cr-dp').on('input', '.cr-dp', function () {
+        var d = crDespesas[Number($(this).data('i'))]; if (!d) return;
+        d[$(this).data('campo')] = rmNum($(this).val());
+        crRecalcular();
+    });
+    $('#crDespesasBody').off('click', '.cr-dp-remover').on('click', '.cr-dp-remover', function () {
+        crDespesas.splice(Number($(this).data('i')), 1);
+        crRenderDespesas(); crRecalcular();
+    });
+    $('#crDespesaIncluirBtn').off('click').on('click', crIncluirDespesa);
+    $('#crPlaca, #crPlacaCarreta, #crUfVeiculo').off('input').on('input', function () { this.value = this.value.toUpperCase(); });
+    $('#crSalvar').off('click').on('click', crSalvar);
+}
+
+/* ========== romaneio.jsp / cadastroRomaneio.jsp init ========== */
+$(document).ready(function () {
+    if ($('#rmTabelaBody').length) initRomaneio();
+    if ($('#crItensBody').length) { initCadastroRomaneioEventos(); initCadastroRomaneio(); }
 });
