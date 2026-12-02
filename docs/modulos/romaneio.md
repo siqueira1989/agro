@@ -24,6 +24,7 @@
 - `romaneio_pagamento`: `id_parceiro`, `data_pagamento`, `forma` (`DINHEIRO|PIX|CHEQUE_PROPRIO|CHEQUE_TERCEIRO`), `valor` > 0, `banco`, `numero_cheque`, `emitente`, `bom_para`, `observacao`, `criado_em`.
 - `romaneio_pagamento_item`: `idpagamento` (cascade), `idromaneio`, `valor` > 0.
 - **V37** (`V37__romaneio_transporte_nf.sql`), em `romaneio`, todos opcionais: `nota_fiscal` (20), `serie_nf` (5), `transportadora` (100), `transportadora_doc` (18, gravado formatado como CNPJ ou CPF), `motorista_cpf` (14, gravado `000.000.000-00`), `motorista_cnh` (20), `placa_carreta` (10), `uf_veiculo` char(2), `tipo_veiculo` (30).
+- **V38** (`V38__romaneio_pagamento_estorno.sql`), em `romaneio_pagamento`: `estornado_em` timestamp, `estornado_por` (80) e `motivo_estorno` (200). O CHECK `ck_romaneio_pagamento_estorno` exige motivo quando há `estornado_em`.
 
 ### Contrato para a Safra
 Somar por safra e por talhão `valor_bruto`, `total_despesas` e `valor_liquido` de `romaneio` com `status <> 'CANCELADO'`, usando `romaneio.id_safra` e `romaneio.id_quadra`. Os quatro valores (`valor_bruto`, `total_despesas`, `valor_liquido`, `valor_pago`) são recalculados e gravados pelo `RomaneioDAO` em todo `salvar`, `pagar` e `estornar`. Nenhum outro caminho grava esses campos.
@@ -44,7 +45,12 @@ Observação: romaneios ABERTO entram com a venda parcial, porque os itens sem p
 5. **Situação:** ABERTO (algum item sem preço) → PENDENTE (todos com preço). Com todos os preços, o líquido precisa ser > 0. FINALIZADO quando `valor_pago ≥ valor_liquido`. FINALIZADO e CANCELADO não podem ser editados (abrem só para leitura).
 6. **Edição com pagamento:** todos os itens precisam continuar com preço, o líquido não pode ficar menor que o já pago e o parceiro não pode ser trocado. Se o líquido ficar igual ao pago, o romaneio vira FINALIZADO.
 7. **Pagamento em grupo** (`pagar`): parceiro, data, forma e valor. Cheque exige banco e número; cheque de terceiro exige o emitente; "bom para" ≥ data. A tela distribui o valor do romaneio mais antigo para o mais novo, até o saldo de cada um, e as partes são editáveis. No servidor: cada parte > 0 e ≤ saldo, o romaneio precisa ser do parceiro e estar PENDENTE, e Σ partes = valor.
-8. **Estorno** (`estornar`): exclui o pagamento inteiro (todas as partes) e recalcula `valor_pago`/situação de cada romaneio afetado (FINALIZADO → PENDENTE). O modal avisa quando o pagamento foi dividido com outros romaneios.
+8. **Estorno** (`estornar {idPagamento, motivo}`, V38): **marca** o pagamento inteiro (todas as partes) como estornado, sem apagar.
+   - Grava `estornado_em`, `estornado_por` (usuário da sessão: login e nome) e `motivo_estorno`.
+   - O motivo é obrigatório (até 200 caracteres); um pagamento já estornado não pode ser estornado de novo.
+   - Recalcula `valor_pago` e a situação de cada romaneio afetado (FINALIZADO → PENDENTE).
+   - `valor_pago` soma só os pagamentos **não estornados** (`recalcularPago`, o único que grava o campo). Por isso lista, cards, `?pendentes=`, saldo do pagamento em grupo e a Safra, que lê `romaneio.valor_pago` em `SafraDAO.receitasPorQuadra`, já ignoram os estornados.
+   - No histórico, o estornado aparece riscado, com o selo "Estornado", a data, quem estornou e o motivo, e sem o botão de estornar. O botão Estornar abre uma linha que pede o motivo e avisa quando o pagamento foi dividido com outros romaneios.
 9. **Cancelar:** só ABERTO/PENDENTE sem pagamento. Libera as caixas do lote.
 10. **Transporte e nota fiscal** (bloco no MR1, V37): todos opcionais.
     - CPF do motorista com 11 dígitos; CNPJ/CPF da transportadora com 14 ou 11 dígitos.
@@ -69,13 +75,23 @@ Observação: romaneios ABERTO entram com a venda parcial, porque os itens sem p
 
 ## Pendências
 - [x] Conferência visual feita pelo Gerente Geral em 02/11 no teste integrado (navegador do app, tela visível): lista e cards, "Romaneio Cad.", MR1 com grade classificação × embalagem, despesas, caixas embaladas e resumo. Tudo ok.
-- [ ] Estorno é exclusão (sem trilha de auditoria). Se o usuário quiser histórico de estornos, acrescentar `estornado_em`/motivo em vez de apagar.
+- [ ] Estorno com histórico (V38): falta o teste da tela no Chrome, porque a extensão estava desconectada em 02/12. Os dados de teste ficaram no banco para isso: parceiro 88, embalagem 19, diário 124, lote 25 e romaneio 11 (com 2 pagamentos estornados). Apagar depois do teste.
 - [ ] Processamentos anteriores à V31 (sem `idembalagem`) não entram no saldo do romaneio.
 - [x] Impressão/PDF do romaneio (feito em 04/11, ver Histórico).
 - [ ] O PDF usa a Calibri do Windows (`C:\Windows\Fonts`). Em servidor sem essa fonte, cai para Helvetica (o layout se mantém, mas a fonte muda).
 - [ ] O modelo tem "variedade" junto da descrição, e o cadastro de alimento não tem variedade separada: sai só o nome do alimento.
 
 ## Histórico
+- 2026-12-02: **estorno de pagamento com histórico** (pedido do Gerente; resolve a pendência "estorno é exclusão").
+  - **V38**, `estornarPagamento(id, usuário, motivo)` marcando em vez de apagar, `recalcularPago` ignorando os estornados, `?pagamentos=` com `estornadoEm`/`estornadoPor`/`motivoEstorno`, e o histórico na tela com o estornado riscado e o motivo obrigatório.
+  - **Build único do lote** (Safra, Despesas com a V39, Parceiro e Colheita): `mvnw clean package` OK; V38 e V39 aplicadas às 19:05.
+  - **Verificado pelo DAO no banco**, 11 cenários:
+    - parcial de R$ 400 e estorno com motivo → PENDENTE, pago 0;
+    - estorno sem motivo recusado; estornar duas vezes recusado; pagamento inexistente recusado;
+    - o histórico guarda data, usuário e motivo;
+    - quitar R$ 1.000 depois do estorno → FINALIZADO com pago 1.000 (o estornado não conta); estornar → PENDENTE;
+    - `?pendentes=` com saldo correto.
+  - Teste da tela no Chrome pendente (extensão desconectada).
 - 2026-11-04: **documento do romaneio (visualizar, imprimir e baixar PDF)**, no modelo do usuário, a pedido do Gerente.
   - **V37:** transporte e NF em `romaneio`. Bean, DAO (validação e gravação) e controller com os 9 campos. Bloco "Transporte e nota fiscal" no MR1, com motorista e placa movidos para ele e uma lista de sugestões de tipo de veículo.
   - **Documento:** `RomaneioDAO.documento(id)`, `romaneioDocumento.jsp` (A4, CSS de impressão), `Service/RomaneioDocumentoPdf` e `GET ?pdf=`. Botões na lista e no MR1.
