@@ -13,7 +13,7 @@
   <div class="bg-success text-white p-3 rounded mb-3 d-flex flex-wrap gap-2 justify-content-between align-items-center">
     <h2 class="m-0"><i class="fas fa-truck me-2"></i>Romaneios</h2>
     <div class="d-flex gap-2">
-      <button class="btn btn-light btn-sm" id="btnRmPagamento"><i class="fas fa-hand-holding-dollar me-1"></i>Registrar pagamento</button>
+      <button class="btn btn-warning btn-sm" id="btnRmPagamento"><i class="fas fa-hand-holding-dollar me-1"></i>Registrar pagamento</button>
       <button class="btn btn-primary btn-sm" id="btnRmCadastrar"><i class="fas fa-plus-circle me-1"></i>Romaneio Cad.</button>
     </div>
   </div>
@@ -119,7 +119,7 @@
       <div class="card shadow-sm border-0"><div class="card-body p-2">
         <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
           <div class="small text-muted text-uppercase fw-semibold">Romaneios pendentes do parceiro (do mais antigo ao mais novo)</div>
-          <button type="button" class="btn btn-sm btn-outline-success" id="rpDistribuir"><i class="fas fa-arrows-down-to-line me-1"></i>Distribuir o valor</button>
+          <button type="button" class="btn btn-sm btn-success" id="rpDistribuir"><i class="fas fa-arrows-down-to-line me-1"></i>Distribuir o valor</button>
         </div>
         <div class="table-responsive">
           <table class="table table-sm align-middle mb-0">

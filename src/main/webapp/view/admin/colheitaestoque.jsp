@@ -93,7 +93,7 @@
             <span class="fw-semibold"><i class="fas fa-box me-1"></i>Embaladores <small class="text-muted fw-normal">— caixas por embalagem (pago por caixa)</small></span>
             <div class="d-flex gap-2">
               <button type="button" class="btn btn-sm btn-primary" id="cpAddEmbalador"><i class="fas fa-user-plus me-1"></i>Embalador</button>
-              <button type="button" class="btn btn-sm btn-outline-primary" id="cpAddEmbalagem"><i class="fas fa-plus me-1"></i>Embalagem</button>
+              <button type="button" class="btn btn-sm btn-primary" id="cpAddEmbalagem"><i class="fas fa-plus me-1"></i>Embalagem</button>
             </div>
           </div>
           <div class="card-body p-0">
@@ -110,7 +110,7 @@
                   e abra este modal de novo.
                 </div>
                 <div class="col-12 d-flex gap-2 justify-content-end">
-                  <button type="button" class="btn btn-sm btn-outline-secondary" id="cpEmbCancelar">Cancelar</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="cpEmbCancelar">Cancelar</button>
                   <button type="button" class="btn btn-sm btn-primary" id="cpEmbIncluir"><i class="fas fa-check me-1"></i>Incluir coluna</button>
                 </div>
               </div>
@@ -129,7 +129,7 @@
         <div class="card shadow-sm border-0">
           <div class="card-header bg-white text-dark d-flex flex-wrap gap-2 justify-content-between align-items-center">
             <span class="fw-semibold"><i class="fas fa-people-carry-box me-1"></i>Outros funcionários <small class="text-muted fw-normal">— CLT, diarista, empreita (por horas)</small></span>
-            <button type="button" class="btn btn-sm btn-outline-primary" id="cpAddOutro"><i class="fas fa-plus me-1"></i>Funcionário</button>
+            <button type="button" class="btn btn-sm btn-primary" id="cpAddOutro"><i class="fas fa-plus me-1"></i>Funcionário</button>
           </div>
           <div class="card-body p-0">
             <div class="table-responsive">

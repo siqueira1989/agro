@@ -17,10 +17,10 @@
     <div class="d-flex gap-2 align-items-center">
       <span id="crStatusBadge"></span>
       <span id="crDocBotoes" class="d-none d-flex gap-2">
-        <a class="btn btn-light btn-sm" id="crDocVer" target="_blank" rel="noopener" href="#"><i class="fas fa-file-lines me-1"></i>Visualizar</a>
-        <a class="btn btn-light btn-sm" id="crDocPdf" href="#"><i class="fas fa-file-pdf me-1"></i>Baixar PDF</a>
+        <a class="btn btn-info text-white btn-sm" id="crDocVer" target="_blank" rel="noopener" href="#"><i class="fas fa-file-lines me-1"></i>Visualizar</a>
+        <a class="btn btn-danger btn-sm" id="crDocPdf" href="#"><i class="fas fa-file-pdf me-1"></i>Baixar PDF</a>
       </span>
-      <a class="btn btn-light btn-sm" href="<%=request.getContextPath()%>/view/admin/romaneio.jsp"><i class="fas fa-arrow-left me-1"></i>Romaneios</a>
+      <a class="btn btn-secondary btn-sm" href="<%=request.getContextPath()%>/view/admin/romaneio.jsp"><i class="fas fa-arrow-left me-1"></i>Romaneios</a>
     </div>
   </div>
   <div id="alertaCadRomaneio" class="alert d-none" role="alert"></div>

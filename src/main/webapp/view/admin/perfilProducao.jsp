@@ -26,7 +26,7 @@
                 <div class="d-flex gap-2 flex-wrap align-items-center">
                     <span id="badgeCargo" class="badge fs-6 px-3 py-2 bg-info"></span>
                     <span id="badgeStatus" class="badge fs-6 px-3 py-2"></span>
-                    <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalPreco">
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalPreco">
                         <i class="fas fa-tags me-1"></i>Preços das Caixas
                     </button>
                 </div>

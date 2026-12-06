@@ -77,7 +77,7 @@
           <option value="CONCLUIDA">Concluído</option>
         </select>
         <div class="dropdown">
-          <button class="btn btn-outline-warning btn-sm position-relative" id="dcBtnAlertas" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Atividades planejadas">
+          <button class="btn btn-warning btn-sm position-relative" id="dcBtnAlertas" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Atividades planejadas">
             <i class="fas fa-bell"></i>
             <span class="badge rounded-pill bg-danger d-none" id="dcBadgeAlertas" style="font-size:.6rem;">0</span>
           </button>
@@ -85,7 +85,7 @@
             <li class="text-muted small px-2">Nenhuma atividade planejada.</li>
           </ul>
         </div>
-        <button class="btn btn-outline-success btn-sm" id="btnAgendarDiario"><i class="fas fa-calendar-plus me-1"></i>Agendar</button>
+        <button class="btn btn-info text-white btn-sm" id="btnAgendarDiario"><i class="fas fa-calendar-plus me-1"></i>Agendar</button>
         <button class="btn btn-primary btn-sm" id="btnNovoDiario"><i class="fas fa-plus-circle me-1"></i>Novo Diário</button>
       </div>
     </div>
@@ -132,7 +132,7 @@
         <div class="col-md-4"><label class="form-label">Tipo de atividade *</label>
           <div class="input-group">
             <select class="form-select" id="dcTipo"></select>
-            <button class="btn btn-outline-secondary" type="button" id="btnAddTipo" title="Novo tipo"><i class="fas fa-plus"></i></button>
+            <button class="btn btn-primary" type="button" id="btnAddTipo" title="Novo tipo"><i class="fas fa-plus"></i></button>
           </div>
         </div>
         <div class="col-md-3"><label class="form-label">Situação *</label>
@@ -153,7 +153,7 @@
       <div id="dcAvisoPrecoCaixa" class="small text-warning-emphasis mt-2 d-none"></div>
       <div id="dcFuncHeader" class="d-flex justify-content-between align-items-center mt-3 mb-1">
         <h6 class="fw-bold text-secondary mb-0"><i class="fas fa-users me-1"></i>Funcionários</h6>
-        <button class="btn btn-outline-primary btn-sm" type="button" id="btnAddFunc"><i class="fas fa-user-plus me-1"></i>Funcionário</button>
+        <button class="btn btn-primary btn-sm" type="button" id="btnAddFunc"><i class="fas fa-user-plus me-1"></i>Funcionário</button>
       </div>
       <div id="dcFuncTableWrap" class="table-responsive"><table class="table table-sm align-middle mb-2">
         <thead class="table-light"><tr><th style="width:24%">Funcionário</th><th>Tipo</th><th class="dc-col-regime d-none" style="width:14%">Regime</th><th class="dc-col-regime d-none" style="width:11%">Preço</th><th class="dc-col-regime d-none" style="width:10%">Caixas</th><th style="width:13%">Horas</th><th style="width:13%"><span class="dc-col-regime d-none">Valor</span><span class="dc-col-padrao">Valor (auto)</span></th><th></th></tr></thead>
@@ -174,13 +174,13 @@
           <thead class="table-light"><tr><th style="width:24%">Funcionário</th><th>Tipo</th><th class="dc-col-regime d-none" style="width:14%">Regime</th><th class="dc-col-regime d-none" style="width:11%">Preço</th><th class="dc-col-regime d-none" style="width:10%">Caixas</th><th style="width:13%">Horas</th><th style="width:13%"><span class="dc-col-regime d-none">Valor</span><span class="dc-col-padrao">Valor (auto)</span></th><th></th></tr></thead>
           <tbody id="exFuncBody"></tbody></table></div>
         <div class="form-text mt-0 mb-2"><i class="fas fa-fingerprint me-1"></i>Só aparecem CLT e diaristas com presença no ponto na data da execução (e sem falta no dia). Cada funcionário entra uma vez por dia.</div>
-        <button type="button" class="btn btn-outline-primary btn-sm" id="btnAddExecFunc"><i class="fas fa-user-plus me-1"></i>Colaborador</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnAddExecFunc"><i class="fas fa-user-plus me-1"></i>Colaborador</button>
 
         <h6 class="fw-bold text-secondary mb-0 mt-3"><i class="fas fa-receipt me-1"></i>Despesas desta execução</h6>
         <div class="table-responsive mt-2"><table class="table table-sm align-middle mb-2">
           <thead class="table-light"><tr><th style="width:26%">Despesa</th><th>Classif.</th><th style="width:12%">Qtd</th><th style="width:16%">Valor unit.</th><th style="width:16%">Subtotal</th><th></th></tr></thead>
           <tbody id="exDespBody"></tbody></table></div>
-        <button type="button" class="btn btn-outline-warning btn-sm" id="btnAddExecDesp"><i class="fas fa-receipt me-1"></i>Despesa</button>
+        <button type="button" class="btn btn-warning btn-sm" id="btnAddExecDesp"><i class="fas fa-receipt me-1"></i>Despesa</button>
 
         <button type="button" class="btn btn-success btn-sm float-end" id="btnSalvarExecucao"><i class="fas fa-save me-1"></i>Salvar Execução</button>
       </div>
@@ -188,7 +188,7 @@
       <!-- Máquinas -->
       <div class="d-flex justify-content-between align-items-center mt-2 mb-1">
         <h6 class="fw-bold text-secondary mb-0"><i class="fas fa-tractor me-1"></i>Máquinas</h6>
-        <button class="btn btn-outline-dark btn-sm" type="button" id="btnAddMaq"><i class="fas fa-tractor me-1"></i>Máquina</button>
+        <button class="btn btn-dark btn-sm" type="button" id="btnAddMaq"><i class="fas fa-tractor me-1"></i>Máquina</button>
       </div>
       <div class="table-responsive"><table class="table table-sm align-middle mb-2">
         <thead class="table-light"><tr><th style="width:40%">Maquinário</th><th>Uso (Horas/KM)</th><th class="text-end">Custo</th><th></th></tr></thead>
@@ -197,7 +197,7 @@
       <!-- Insumos - Defensivo -->
       <div id="dcInsDefHeader" class="d-flex justify-content-between align-items-center mt-2 mb-1">
         <h6 class="fw-bold text-secondary mb-0"><i class="fas fa-spray-can me-1"></i>Insumos — Defensivo</h6>
-        <button class="btn btn-outline-success btn-sm" type="button" id="btnAddInsDef"><i class="fas fa-flask me-1"></i>Insumo</button>
+        <button class="btn btn-success btn-sm" type="button" id="btnAddInsDef"><i class="fas fa-flask me-1"></i>Insumo</button>
       </div>
       <small id="dcInsDefAjuda" class="text-muted d-block mb-1">Informe a dose do produto por L/kg de calda e o total de calda aplicada — a quantidade total consumida (debitada do estoque) é calculada automaticamente.</small>
       <div id="dcInsDefTableWrap" class="table-responsive"><table class="table table-sm align-middle mb-2">
@@ -207,7 +207,7 @@
       <!-- Insumos - Adubo -->
       <div id="dcInsAduHeader" class="d-flex justify-content-between align-items-center mt-2 mb-1">
         <h6 class="fw-bold text-secondary mb-0"><i class="fas fa-seedling me-1"></i>Insumos — Adubo</h6>
-        <button class="btn btn-outline-success btn-sm" type="button" id="btnAddInsAdu"><i class="fas fa-flask me-1"></i>Insumo</button>
+        <button class="btn btn-success btn-sm" type="button" id="btnAddInsAdu"><i class="fas fa-flask me-1"></i>Insumo</button>
       </div>
       <small id="dcInsAduAjuda" class="text-muted d-block mb-1">Escolha como o adubo foi aplicado (saco de 5/10/25/50 kg, tonelada ou kg — já vem do cadastro do insumo), a quantidade e o nº de plantas que receberam (padrão: todas do talhão). Ex.: 10 sacos de 50 kg em 50 plantas = 10 kg/planta; 5 t em 500 plantas = 10 kg/planta. O total é debitado do estoque.</small>
       <div id="dcInsAduTableWrap" class="table-responsive"><table class="table table-sm align-middle mb-0">
@@ -217,7 +217,7 @@
       <!-- Despesas (escondido na edição quando não há lançamento anterior — evita duplicar com "Despesas desta execução" acima) -->
       <div id="dcDespHeader" class="d-flex justify-content-between align-items-center mt-2 mb-1">
         <h6 class="fw-bold text-secondary mb-0"><i class="fas fa-receipt me-1"></i>Despesas</h6>
-        <button class="btn btn-outline-warning btn-sm" type="button" id="btnAddDesp"><i class="fas fa-receipt me-1"></i>Despesa</button>
+        <button class="btn btn-warning btn-sm" type="button" id="btnAddDesp"><i class="fas fa-receipt me-1"></i>Despesa</button>
       </div>
       <div id="dcDespTableWrap" class="table-responsive"><table class="table table-sm align-middle mb-2">
         <thead class="table-light"><tr><th style="width:26%">Despesa</th><th>Classif.</th><th style="width:12%">Qtd</th><th style="width:16%">Valor unit.</th><th style="width:16%">Subtotal</th><th></th></tr></thead>

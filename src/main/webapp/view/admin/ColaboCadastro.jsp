@@ -304,7 +304,7 @@
             <a href="${pageContext.request.contextPath}/view/admin/Colaboradores.jsp" class="btn btn-secondary">
                 <i class="fas fa-arrow-left me-1"></i>Voltar
             </a>
-            <button type="button" class="btn btn-outline-secondary ms-2" id="btnLimpar">
+            <button type="button" class="btn btn-secondary ms-2" id="btnLimpar">
                 <i class="fas fa-eraser me-1"></i>Limpar
             </button>
             <button type="submit" class="btn btn-success ms-2" id="btnSalvar">

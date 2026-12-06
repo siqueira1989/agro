@@ -30,7 +30,7 @@
                     <span id="badgeStatus" class="badge fs-6 px-3 py-2"></span>
                     <a id="badgeEscala" href="<%=request.getContextPath()%>/view/admin/escalaCLT.jsp" class="badge fs-6 px-3 py-2 bg-secondary text-decoration-none" title="Escala 5x2">SEM ESCALA</a>
                     <div class="dropdown">
-                        <button class="btn btn-outline-secondary btn-sm dropdown-toggle" data-bs-toggle="dropdown">
+                        <button class="btn btn-secondary btn-sm dropdown-toggle" data-bs-toggle="dropdown">
                             Alterar Status
                         </button>
                         <ul class="dropdown-menu">
@@ -42,13 +42,13 @@
                                 <i class="fas fa-times-circle text-danger me-1"></i>Desligado</a></li>
                         </ul>
                     </div>
-                    <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalSalario">
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalSalario">
                         <i class="fas fa-dollar-sign me-1"></i>Editar Salário
                     </button>
-                    <button class="btn btn-outline-danger btn-sm d-none" id="btnDesligarVinculo">
+                    <button class="btn btn-danger btn-sm d-none" id="btnDesligarVinculo">
                         <i class="fas fa-user-slash me-1"></i>Desligar
                     </button>
-                    <button class="btn btn-outline-success btn-sm d-none" id="btnReadmitirVinculo">
+                    <button class="btn btn-success btn-sm d-none" id="btnReadmitirVinculo">
                         <i class="fas fa-user-plus me-1"></i>Readmitir
                     </button>
                 </div>
@@ -238,7 +238,7 @@
                     <h6 class="fw-bold mb-0">
                         <i class="fas fa-calculator me-2"></i>Fechamento do Mês
                     </h6>
-                    <button class="btn btn-light btn-sm fw-bold" id="btnCalcular">
+                    <button class="btn btn-warning btn-sm fw-bold" id="btnCalcular">
                         <i class="fas fa-sync-alt me-1"></i>Calcular
                     </button>
                 </div>
