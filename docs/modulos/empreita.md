@@ -27,6 +27,7 @@
 
 ## Histórico
 
+- 2026-12-06 — Padronização visual: botão "Marcar descontado" da lista de vales passou a usar `btn-acao btn-acao-ativar` (antes `btn-outline-success`). Só classe CSS; sem mudança de lógica.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
 - 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)
 - 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)

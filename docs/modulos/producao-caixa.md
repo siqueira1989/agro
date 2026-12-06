@@ -67,6 +67,7 @@ safra, mas não paga ninguém. O perfil soma:
   daquele mês, o total sobe e a diferença precisa de outro pagamento — não há controle de "já pago" por linha.
 
 ## Histórico
+- 2026-12-06 — Padronização visual: botão "Marcar descontado" da lista de vales passou a usar `btn-acao btn-acao-ativar` (antes `btn-outline-success`). Só classe CSS; sem mudança de lógica.
 - 2026-10-25 — Perfil Produção passa a ler as caixas do Diário de Campo (Colhedor na Colheita, Embalador no
   Processamento): tabela "Lançadas no Diário de Campo" (só leitura), total = Manual + Diário (só CONCLUIDA), composição
   no Fechamento e no modal de Pagamento, aviso com confirmação ao lançar caixa manual numa data com caixas do Diário.

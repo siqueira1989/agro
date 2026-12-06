@@ -2762,7 +2762,7 @@ function renderTabelaValesDiarista(vales) {
             ? '<span class="badge bg-secondary">Descontado</span>'
             : '<span class="badge bg-warning text-dark">Pendente</span>';
         var btnDesc = v.statusValeStr === 'PENDENTE'
-            ? '<button class="btn btn-outline-success btn-sm py-0 me-1" title="Marcar descontado" '
+            ? '<button class="btn-acao btn-acao-ativar" title="Marcar descontado" '
               + 'onclick="marcarValeDescontadoDiarista(' + v.idVale + ')"><i class="fas fa-check"></i></button>'
             : '';
         tbody.append('<tr><td>' + formatDataBR(v.dataVale) + '</td>'
@@ -2952,7 +2952,7 @@ function renderTabelaValesEmpreita(vales) {
             ? '<span class="badge bg-secondary">Descontado</span>'
             : '<span class="badge bg-warning text-dark">Pendente</span>';
         var btnDesc = v.statusValeStr === 'PENDENTE'
-            ? '<button class="btn btn-outline-success btn-sm py-0 me-1" title="Marcar descontado" '
+            ? '<button class="btn-acao btn-acao-ativar" title="Marcar descontado" '
               + 'onclick="marcarValeDescontadoEmpreita(' + v.idVale + ')"><i class="fas fa-check"></i></button>'
             : '';
         tbody.append('<tr><td>' + formatDataBR(v.dataVale) + '</td>'
@@ -3303,7 +3303,7 @@ function renderTabelaValesProducao(vales) {
             ? '<span class="badge bg-secondary">Descontado</span>'
             : '<span class="badge bg-warning text-dark">Pendente</span>';
         var btnDesc = v.statusValeStr === 'PENDENTE'
-            ? '<button class="btn btn-outline-success btn-sm py-0 me-1" title="Marcar descontado" '
+            ? '<button class="btn-acao btn-acao-ativar" title="Marcar descontado" '
               + 'onclick="marcarValeDescontadoProducao(' + v.idVale + ')"><i class="fas fa-check"></i></button>' : '';
         tbody.append('<tr><td>' + formatDataBR(v.dataVale) + '</td>'
             + '<td class="text-end fw-bold">' + formatBRL(v.valor) + '</td>'
@@ -3686,7 +3686,7 @@ function renderTabelaVales(vales) {
             ? '<span class="badge bg-secondary">Descontado</span>'
             : '<span class="badge bg-warning text-dark">Pendente</span>';
         var btnDesc = v.statusValeStr === 'PENDENTE'
-            ? '<button class="btn btn-outline-success btn-sm py-0 me-1" title="Marcar descontado" '
+            ? '<button class="btn-acao btn-acao-ativar" title="Marcar descontado" '
               + 'onclick="marcarValeDescontadoCLT(' + v.idVale + ')"><i class="fas fa-check"></i></button>'
             : '';
         tbody.append('<tr>'
