@@ -1,0 +1,37 @@
+<!--
+  Agro Tech One — trecho de $CATALINA_BASE/conf/server.xml (Tomcat 10.1/11)
+  TLS 1.2 + 1.3 apenas, cifras AEAD com sigilo direto (ECDHE), HTTP/2.
+
+  Troca de chaves híbrida pós-quântica (X25519MLKEM768):
+   - Com a implementação OpenSSL do Tomcat (Tomcat Native ou o conector FFM do
+     Tomcat 10.1+/Java 22+) ligada a OpenSSL >= 3.5, o grupo híbrido
+     X25519MLKEM768 já é oferecido por padrão no TLS 1.3, com fallback
+     automático para X25519 em clientes que não o suportam.
+   - Com JSSE puro, depende do JDK suportar ML-KEM híbrido no TLS
+     (propriedade jdk.tls.namedGroups) — confira as release notes do seu JDK.
+   - Alternativa recomendada: terminar o TLS num proxy reverso (ver
+     nginx-tls-pqc.conf.example) e deixar o Tomcat ouvindo só em 127.0.0.1.
+
+  Depois de habilitar, defina AGRO_REQUIRE_HTTPS=true (e AGRO_PUBLIC_HOST) no
+  ambiente do Tomcat (setenv.bat / setenv.sh).
+-->
+
+<!-- HTTP: apenas redireciona para HTTPS (o SecurityHeadersFilter também redireciona) -->
+<Connector port="8080" protocol="HTTP/1.1"
+           connectionTimeout="20000"
+           redirectPort="8443" />
+
+<Connector port="8443" protocol="org.apache.coyote.http11.Http11NioProtocol"
+           maxThreads="150" SSLEnabled="true" scheme="https" secure="true">
+    <UpgradeProtocol className="org.apache.coyote.http2.Http2Protocol" />
+    <SSLHostConfig protocols="TLSv1.2+TLSv1.3"
+                   ciphers="TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256"
+                   honorCipherOrder="false"
+                   disableSessionTickets="true">
+        <!-- senha do keystore via propriedade JVM (-Dagro.keystore.password=...) — nunca no arquivo -->
+        <Certificate certificateKeystoreFile="${catalina.base}/conf/agro.p12"
+                     certificateKeystorePassword="${agro.keystore.password}"
+                     certificateKeystoreType="PKCS12"
+                     type="RSA" />
+    </SSLHostConfig>
+</Connector>

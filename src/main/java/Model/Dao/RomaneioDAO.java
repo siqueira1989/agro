@@ -1,5 +1,7 @@
 package Model.Dao;
 
+
+import Security.SensitiveData;
 import Model.Model.DespesasCustos;
 import Model.Model.Romaneio;
 import Model.Model.RomaneioDespesa;
@@ -263,7 +265,8 @@ public class RomaneioDAO {
                         p.setNomeParceiro(rs.getString("nomepessoa"));
                         p.setDataPagamento(rs.getDate("data_pagamento").toLocalDate());
                         p.setForma(rs.getString("forma")); p.setValor(rs.getBigDecimal("valor"));
-                        p.setBanco(rs.getString("banco")); p.setNumeroCheque(rs.getString("numero_cheque"));
+                        p.setBanco(SensitiveData.abrir(rs.getString("banco"), SensitiveData.CTX_ROMPAG_BANCO));
+                        p.setNumeroCheque(SensitiveData.abrir(rs.getString("numero_cheque"), SensitiveData.CTX_ROMPAG_CHEQUE));
                         p.setEmitente(rs.getString("emitente"));
                         Date bp = rs.getDate("bom_para"); p.setBomPara(bp == null ? null : bp.toLocalDate());
                         p.setObservacao(rs.getString("observacao"));
@@ -460,7 +463,9 @@ public class RomaneioDAO {
                 try (PreparedStatement st = c.prepareStatement("UPDATE romaneio SET nota_fiscal=?, serie_nf=?, transportadora=?, "
                         + "transportadora_doc=?, motorista_cpf=?, motorista_cnh=?, placa_carreta=?, uf_veiculo=?, tipo_veiculo=? WHERE idromaneio=?")) {
                     st.setString(1, in.getNotaFiscal()); st.setString(2, in.getSerieNf()); st.setString(3, in.getTransportadora());
-                    st.setString(4, in.getTransportadoraDoc()); st.setString(5, in.getMotoristaCpf()); st.setString(6, in.getMotoristaCnh());
+                    st.setString(4, SensitiveData.proteger(in.getTransportadoraDoc(), SensitiveData.CTX_ROM_TRANSP_DOC));
+                    st.setString(5, SensitiveData.proteger(in.getMotoristaCpf(), SensitiveData.CTX_ROM_MOTORISTA_CPF));
+                    st.setString(6, SensitiveData.proteger(in.getMotoristaCnh(), SensitiveData.CTX_ROM_MOTORISTA_CNH));
                     st.setString(7, in.getPlacaCarreta()); st.setString(8, in.getUfVeiculo()); st.setString(9, in.getTipoVeiculo());
                     st.setInt(10, id);
                     st.executeUpdate();
@@ -563,7 +568,8 @@ public class RomaneioDAO {
                 try (PreparedStatement st = c.prepareStatement("INSERT INTO romaneio_pagamento (id_parceiro, data_pagamento, forma, valor, "
                         + "banco, numero_cheque, emitente, bom_para, observacao) VALUES (?,?,?,?,?,?,?,?,?) RETURNING idpagamento")) {
                     st.setInt(1, p.getIdParceiro()); st.setDate(2, Date.valueOf(p.getDataPagamento())); st.setString(3, p.getForma());
-                    st.setBigDecimal(4, p.getValor()); st.setString(5, p.getBanco()); st.setString(6, p.getNumeroCheque());
+                    st.setBigDecimal(4, p.getValor()); st.setString(5, SensitiveData.proteger(p.getBanco(), SensitiveData.CTX_ROMPAG_BANCO));
+                    st.setString(6, SensitiveData.proteger(p.getNumeroCheque(), SensitiveData.CTX_ROMPAG_CHEQUE));
                     st.setString(7, p.getEmitente()); st.setDate(8, p.getBomPara() == null ? null : Date.valueOf(p.getBomPara()));
                     st.setString(9, p.getObservacao());
                     try (ResultSet rs = st.executeQuery()) { rs.next(); idPag = rs.getInt(1); }
@@ -813,13 +819,13 @@ public class RomaneioDAO {
                     m.put("safraNome", s(rs.getString("nome_safra")));
                     // 01 Origem
                     m.put("prodNome", s(rs.getString("proprietarioareaproducao")));
-                    m.put("prodDoc", s(rs.getString("cpf_cnpj_produtor")));
+                    m.put("prodDoc", s(SensitiveData.abrir(rs.getString("cpf_cnpj_produtor"), SensitiveData.CTX_AREA_DOC_PRODUTOR)));
                     m.put("propriedade", s(rs.getString("propriedadeareaproducao")));
                     m.put("sigla", s(rs.getString("siglasareaproducao")));
-                    m.put("prodIe", s(rs.getString("a_ie")));
-                    String cepA = s(rs.getString("a_cep"));
-                    m.put("prodEndereco", endereco(rs.getString("a_logradouro"), rs.getObject("a_numero"), rs.getString("a_complemento"),
-                            rs.getString("a_bairro")) + (cepA.isEmpty() ? "" : " – CEP " + cepA));
+                    m.put("prodIe", s(SensitiveData.abrir(rs.getString("a_ie"), SensitiveData.CTX_AREA_IE)));
+                    String cepA = s(SensitiveData.abrir(rs.getString("a_cep"), SensitiveData.CTX_AREA_CEP));
+                    m.put("prodEndereco", endereco(SensitiveData.abrir(rs.getString("a_logradouro"), SensitiveData.CTX_AREA_LOGRADOURO), rs.getObject("a_numero"), SensitiveData.abrir(rs.getString("a_complemento"), SensitiveData.CTX_AREA_COMPLEMENTO),
+                            SensitiveData.abrir(rs.getString("a_bairro"), SensitiveData.CTX_AREA_BAIRRO)) + (cepA.isEmpty() ? "" : " – CEP " + cepA));
                     m.put("prodMunicipioUf", juntar(" / ", rs.getString("a_municipio"), rs.getString("a_uf")));
                     m.put("dataEmissao", rs.getDate("data_emissao").toLocalDate().format(BR));
                     m.put("notaFiscal", s(rs.getString("nota_fiscal")));
@@ -829,19 +835,19 @@ public class RomaneioDAO {
                     // 02 Destino
                     String razao = s(rs.getString("razaosocialpessoacnpj"));
                     m.put("destEmpresa", razao.isEmpty() ? s(rs.getString("nomepessoa")) : razao);
-                    m.put("destCnpj", s(rs.getString("cnpjpessoacnpj")));
-                    m.put("destEndereco", endereco(rs.getString("p_logradouro"), rs.getObject("p_numero"), rs.getString("p_complemento"), rs.getString("p_bairro")));
-                    m.put("destCep", s(rs.getString("p_cep")));
-                    m.put("destIe", s(rs.getString("inscricaoestadualpessoacnpj")));
+                    m.put("destCnpj", s(SensitiveData.abrir(rs.getString("cnpjpessoacnpj"), SensitiveData.CTX_CNPJ)));
+                    m.put("destEndereco", endereco(SensitiveData.abrir(rs.getString("p_logradouro"), SensitiveData.CTX_PARC_LOGRADOURO), rs.getObject("p_numero"), SensitiveData.abrir(rs.getString("p_complemento"), SensitiveData.CTX_PESSOA_COMPLEMENTO), SensitiveData.abrir(rs.getString("p_bairro"), SensitiveData.CTX_PARC_BAIRRO)));
+                    m.put("destCep", s(SensitiveData.abrir(rs.getString("p_cep"), SensitiveData.CTX_PESSOA_CEP)));
+                    m.put("destIe", s(SensitiveData.abrir(rs.getString("inscricaoestadualpessoacnpj"), SensitiveData.CTX_INSCRICAO_ESTADUAL)));
                     m.put("destCidade", s(rs.getString("p_cidade")));
                     m.put("destUf", s(rs.getString("p_uf")));
                     m.put("destTelefone", s(rs.getString("telefonepessoa")));
                     // 03 Transporte
                     m.put("transportadora", s(rs.getString("transportadora")));
-                    m.put("transportadoraDoc", s(rs.getString("transportadora_doc")));
+                    m.put("transportadoraDoc", s(SensitiveData.abrir(rs.getString("transportadora_doc"), SensitiveData.CTX_ROM_TRANSP_DOC)));
                     m.put("motorista", s(rs.getString("motorista")));
-                    m.put("motoristaCpf", s(rs.getString("motorista_cpf")));
-                    m.put("motoristaCnh", s(rs.getString("motorista_cnh")));
+                    m.put("motoristaCpf", s(SensitiveData.abrir(rs.getString("motorista_cpf"), SensitiveData.CTX_ROM_MOTORISTA_CPF)));
+                    m.put("motoristaCnh", s(SensitiveData.abrir(rs.getString("motorista_cnh"), SensitiveData.CTX_ROM_MOTORISTA_CNH)));
                     m.put("placa", s(rs.getString("placa")));
                     m.put("placaCarreta", s(rs.getString("placa_carreta")));
                     m.put("ufVeiculo", s(rs.getString("uf_veiculo")));
@@ -944,8 +950,9 @@ public class RomaneioDAO {
         r.setValorPago(rs.getBigDecimal("valor_pago"));
         r.setObservacao(rs.getString("observacao"));
         r.setNotaFiscal(rs.getString("nota_fiscal")); r.setSerieNf(rs.getString("serie_nf"));
-        r.setTransportadora(rs.getString("transportadora")); r.setTransportadoraDoc(rs.getString("transportadora_doc"));
-        r.setMotoristaCpf(rs.getString("motorista_cpf")); r.setMotoristaCnh(rs.getString("motorista_cnh"));
+        r.setTransportadora(rs.getString("transportadora")); r.setTransportadoraDoc(SensitiveData.abrir(rs.getString("transportadora_doc"), SensitiveData.CTX_ROM_TRANSP_DOC));
+        r.setMotoristaCpf(SensitiveData.abrir(rs.getString("motorista_cpf"), SensitiveData.CTX_ROM_MOTORISTA_CPF));
+        r.setMotoristaCnh(SensitiveData.abrir(rs.getString("motorista_cnh"), SensitiveData.CTX_ROM_MOTORISTA_CNH));
         r.setPlacaCarreta(rs.getString("placa_carreta"));
         String uf = rs.getString("uf_veiculo"); r.setUfVeiculo(uf == null ? null : uf.trim());
         r.setTipoVeiculo(rs.getString("tipo_veiculo"));

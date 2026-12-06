@@ -89,8 +89,6 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
 
     String acao = request.getParameter("acao");
     String idParam = request.getParameter("id");
-    System.out.println("estando variavel"+ idParam);
-    String verificarCnpj = request.getParameter("cnpj");
 
     try (PrintWriter out = response.getWriter()) {
 
@@ -100,14 +98,7 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
             return;
         }
 
-        // 2️⃣ VERIFICAÇÃO DE CNPJ
-        if (verificarCnpj != null && !verificarCnpj.isEmpty()) {
-            boolean existe = parceiroDao.existeCNPJ(verificarCnpj);
-            Map<String, Object> resultado = new HashMap<>();
-            resultado.put("existe", existe);
-            out.print(gson.toJson(resultado));
-            return;
-        }
+        // 2️⃣ VERIFICAÇÃO DE CNPJ: agora via POST acao=verificarcnpj (LGPD: CNPJ fora da URL/logs de acesso)
 
         // 3️⃣ BUSCA POR ID (EDIÇÃO)
         if (idParam != null && !idParam.isEmpty()) {
@@ -128,7 +119,7 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
         List<Parceiro> lista = (tipo != null && !tipo.isBlank())
                 ? parceiroDao.listarPorTipo(tipo)
                 : parceiroDao.listAllParceiro();
-        out.print(gson.toJson(lista));
+        out.print(gson.toJson(resumoListagem(lista)));   // LGPD: minimização (sem endereço/IE; CNPJ mascarado)
 
     } catch (Exception e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
@@ -158,8 +149,10 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
 
         JsonObject jsonObject = gson.fromJson(json.toString(), JsonObject.class);
         String acao = jsonObject.get("acao").getAsString();
-System.out.println("acao:"+ acao);
         switch (acao.toLowerCase()) {
+            case "verificarcnpj":
+                handleVerificarCnpj(jsonObject, response);
+                break;
             case "create":
                 handleCreate(jsonObject, response);
                 break;
@@ -176,6 +169,45 @@ System.out.println("acao:"+ acao);
                 writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "Ação inválida.", "page");
         }
     }
+   /* LGPD: a listagem só leva o que a tabela exibe; endereço completo e IE
+      ficam para a tela de edição (GET ?id=). */
+   private List<Map<String, Object>> resumoListagem(List<Parceiro> lista) {
+       List<Map<String, Object>> out = new java.util.ArrayList<>(lista.size());
+       for (Parceiro p : lista) {
+           Map<String, Object> m = new java.util.LinkedHashMap<>();
+           m.put("idPessoa", p.getIdPessoa());
+           m.put("nomePessoa", p.getNomePessoa());
+           m.put("tipoParceiro", p.getTipoParceiro());
+           m.put("situacaoPessoa", p.isSituacaoPessoa());
+           m.put("telefonePessoa", p.getTelefonePessoa());
+           m.put("emailPessoa", p.getEmailPessoa());
+           m.put("razaoSocialPessoaCnpj", p.getRazaoSocialPessoaCnpj());
+           m.put("cnpjPessoaCnpj", Security.SensitiveData.mascararCnpj(p.getCnpjPessoaCnpj()));
+           out.add(m);
+       }
+       return out;
+   }
+
+   private void handleVerificarCnpj(JsonObject jsonObject, HttpServletResponse response) throws IOException {
+       String cnpj = jsonObject.has("cnpj") && !jsonObject.get("cnpj").isJsonNull()
+               ? jsonObject.get("cnpj").getAsString() : null;
+       if (cnpj == null || cnpj.isBlank()) {
+           writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "CNPJ não informado.", null);
+           return;
+       }
+       try {
+           Map<String, Object> resultado = new HashMap<>();
+           resultado.put("existe", parceiroDao.existeCNPJ(cnpj));
+           response.setContentType("application/json");
+           response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+           try (PrintWriter out = response.getWriter()) { out.print(gson.toJson(resultado)); }
+       } catch (Exception e) {
+           String cod = Util.LogUtil.erro(ControllerParceiro.class, "Falha ao verificar CNPJ.", e);
+           writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
+                   Util.LogUtil.mensagemUsuario("verificar o CNPJ", cod), null);
+       }
+   }
+
    /* ----------------------------- CREATE ----------------------------- */
    private void handleCreate(JsonObject jsonObject, HttpServletResponse response) throws IOException {
     try {

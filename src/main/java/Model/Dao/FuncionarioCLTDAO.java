@@ -92,9 +92,9 @@ public class FuncionarioCLTDAO {
             rs.getBoolean("situacaopessoa"),
             rs.getString("emailpessoa"),
             rs.getString("telefonepessoa"),
-            rs.getString("cep"),
+            Security.SensitiveData.abrir(rs.getString("cep"), Security.SensitiveData.CTX_PESSOA_CEP),
             rs.getInt("numero"),
-            rs.getString("complemento"),
+            Security.SensitiveData.abrir(rs.getString("complemento"), Security.SensitiveData.CTX_PESSOA_COMPLEMENTO),
             rs.getString("cpfpf"),
             rs.getDate("datanascimentopf") != null
                 ? rs.getDate("datanascimentopf").toLocalDate() : null,

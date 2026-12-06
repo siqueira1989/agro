@@ -36,22 +36,27 @@ public final class LogUtil {
      */
     public static String erro(Class<?> origem, String contexto, Throwable t) {
         String codigo = novoCodigo();
-        logger(origem).log(Level.SEVERE, codigo + " " + contexto, t);
+        logger(origem).log(Level.SEVERE, codigo + " " + r(contexto), s(t));
         return codigo;
     }
 
     public static void aviso(Class<?> origem, String mensagem, Throwable t) {
-        if (t != null) logger(origem).log(Level.WARNING, mensagem, t);
-        else logger(origem).log(Level.WARNING, mensagem);
+        if (t != null) logger(origem).log(Level.WARNING, r(mensagem), s(t));
+        else logger(origem).log(Level.WARNING, r(mensagem));
     }
 
     public static void info(Class<?> origem, String mensagem) {
-        logger(origem).log(Level.INFO, mensagem);
+        logger(origem).log(Level.INFO, r(mensagem));
     }
 
     public static void debug(Class<?> origem, String mensagem) {
-        logger(origem).log(Level.FINE, mensagem);
+        logger(origem).log(Level.FINE, r(mensagem));
     }
+
+    /* LGPD: CNPJ, CPF, CEP, valores, dados bancários e os valores que o
+       PostgreSQL ecoa nas mensagens de erro são mascarados antes de ir ao log. */
+    private static String r(String m) { return Security.Redactor.redact(m); }
+    private static Throwable s(Throwable t) { return Security.Redactor.sanitize(t); }
 
     /**
      * Mensagem segura para o usuário final: diz o que falhou e traz o código

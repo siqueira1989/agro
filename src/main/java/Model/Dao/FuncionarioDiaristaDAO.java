@@ -23,8 +23,8 @@ public class FuncionarioDiaristaDAO {
                 FuncionarioDiarista f = new FuncionarioDiarista(
                         rs.getInt("idpessoa"), rs.getString("nomepessoa"), rs.getString("usuariopessoa"),
                         null /* P0-2: a senha nunca sai do banco */, rs.getString("nivelpessoa"), rs.getBoolean("situacaopessoa"),
-                        rs.getString("emailpessoa"), rs.getString("telefonepessoa"), rs.getString("cep"),
-                        rs.getInt("numero"), rs.getString("complemento"), rs.getString("cpfpf"),
+                        rs.getString("emailpessoa"), rs.getString("telefonepessoa"), Security.SensitiveData.abrir(rs.getString("cep"), Security.SensitiveData.CTX_PESSOA_CEP),
+                        rs.getInt("numero"), Security.SensitiveData.abrir(rs.getString("complemento"), Security.SensitiveData.CTX_PESSOA_COMPLEMENTO), rs.getString("cpfpf"),
                         rs.getDate("datanascimentopf") != null ? rs.getDate("datanascimentopf").toLocalDate() : null,
                         rs.getString("matriculafuncionario"), TipoFuncionario.DIARISTA,
                         rs.getString("cargofuncionario"),

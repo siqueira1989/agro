@@ -50,8 +50,8 @@ public class FuncionarioDAO {
         else
             stmt.setNull(9, java.sql.Types.DATE);
         stmt.setInt(10, f.getNumero());
-        stmt.setString(11, f.getComplemento());
-        stmt.setString(12, f.getCep());
+        stmt.setString(11, Security.SensitiveData.proteger(f.getComplemento(), Security.SensitiveData.CTX_PESSOA_COMPLEMENTO));
+        stmt.setString(12, Security.SensitiveData.proteger(f.getCep(), Security.SensitiveData.CTX_PESSOA_CEP));
         stmt.setString(13, f.getMatricula());
         if (f.getTipoFuncionario() != null)
             stmt.setObject(14, f.getTipoFuncionario().name(), java.sql.Types.OTHER);
@@ -130,9 +130,9 @@ public class FuncionarioDAO {
                 rs.getBoolean("situacaopessoa"),
                 rs.getString("emailpessoa"),
                 rs.getString("telefonepessoa"),
-                rs.getString("cep"),
+                Security.SensitiveData.abrir(rs.getString("cep"), Security.SensitiveData.CTX_PESSOA_CEP),
                 rs.getInt("numero"),
-                rs.getString("complemento"),
+                Security.SensitiveData.abrir(rs.getString("complemento"), Security.SensitiveData.CTX_PESSOA_COMPLEMENTO),
                 rs.getString("cpfpf"),
                 rs.getDate("datanascimentopf") != null
                         ? rs.getDate("datanascimentopf").toLocalDate() : null,

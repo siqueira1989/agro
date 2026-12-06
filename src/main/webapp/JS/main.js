@@ -1227,7 +1227,7 @@ function CarregarParceiros() {
         <i class="fas fa-pen-to-square"></i>
     </button>
     <button class="btn-acao ${classeToggle}" title="${textoBotao}"
-        onclick="abrirModalDesativar(${row.idPessoa}, '${row.nomePessoa}', ${row.situacaoPessoa})">
+        onclick="abrirModalDesativar(${Number(row.idPessoa)}, '${String(row.nomePessoa || '').replace(/[\\'"<>&]/g, c => '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0'))}', ${row.situacaoPessoa === true || row.situacaoPessoa === 'true'})">
         <i class="fas ${icone}"></i>
     </button>`;
 }
@@ -2373,8 +2373,10 @@ $(document).ready(function () {
             return;
         }
         $.ajax({
-            url: AGRO_CTX + '/ControllerParceiro?cnpj=' + cnpj,
-            method: 'GET', dataType: 'json',
+            // LGPD: CNPJ no corpo do POST, não na URL (logs de acesso/proxy)
+            url: AGRO_CTX + '/ControllerParceiro',
+            method: 'POST', contentType: 'application/json; charset=utf-8', dataType: 'json',
+            data: JSON.stringify({ acao: 'verificarcnpj', cnpj: cnpj }),
             success: function (res) {
                 $('#spinner-cnpj').addClass('d-none');
                 if (res.existe === true || res.existe === 'true') {
@@ -3423,6 +3425,8 @@ function salvarPagamento() {
     });
 }
 
+function escHtmlPg(v) { return $('<div>').text(v == null ? '' : String(v)).html(); }
+
 function carregarPagamentos() {
     var ctx = window.__pgCtx || {};
     if (!ctx.id || !$('#bodyPagamentos').length) return;
@@ -3434,10 +3438,15 @@ function carregarPagamentos() {
                 return;
             }
             lista.forEach(function (p) {
-                var det = p.formaPagamento === 'PIX' ? ('PIX · ' + (p.chavePix || ''))
+                // LGPD: conta/PIX já vêm mascarados do servidor; tudo escapado (evita XSS armazenado)
+                var det = p.formaPagamento === 'PIX' ? ('PIX · ' + escHtmlPg(p.chavePix))
                     : p.formaPagamento === 'TRANSFERENCIA'
-                        ? ((p.banco || '') + ' · Ag ' + (p.agencia || '') + ' · C/C ' + (p.conta || ''))
+                        ? (escHtmlPg(p.banco) + ' · Ag ' + escHtmlPg(p.agencia) + ' · C/C ' + escHtmlPg(p.conta))
                         : (p.formaPagamento === 'DINHEIRO' ? 'Dinheiro' : 'Cheque');
+                if (p.integridade === 'ADULTERADO') {
+                    det += ' <span class="badge bg-danger" title="O selo de integridade não confere: o registro foi alterado fora do sistema.">'
+                        + '<i class="fas fa-triangle-exclamation"></i> registro alterado</span>';
+                }
                 tbody.append('<tr><td>' + formatDataBR(p.dataPagamento) + '</td>'
                     + '<td class="text-end fw-bold">' + formatBRL(p.valor) + '</td>'
                     + '<td class="small">' + det + '</td>'

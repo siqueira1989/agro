@@ -15,7 +15,8 @@ import jakarta.servlet.annotation.WebListener;
  *       estiver faltando — melhor do que descobrir no primeiro clique;</li>
  *   <li>aplica as migrações de esquema pendentes ({@link SchemaMigrator});</li>
  *   <li>converte as senhas em texto puro que ainda restarem
- *       ({@link MigracaoSenhas}).</li>
+ *       ({@link MigracaoSenhas});</li>
+ *   <li>cifra os dados sensíveis legados (LGPD, {@code Security.MigracaoCriptografia}).</li>
  * </ol>
  *
  * <p>No {@code contextDestroyed}, fecha todas as conexões físicas — sem isso o
@@ -41,6 +42,12 @@ public class Bootstrap implements ServletContextListener {
 
             if (ConfigUtil.getBoolean("seguranca.migrarSenhasNoBoot", true)) {
                 MigracaoSenhas.executar();
+            }
+
+            // LGPD: cifra (AES-256-GCM) os dados sensíveis legados e recifra os
+            // que estão com chave antiga após uma rotação. Sem chaves, só avisa.
+            if (ConfigUtil.getBoolean("seguranca.cifrarDadosNoBoot", true)) {
+                Security.MigracaoCriptografia.executar();
             }
 
             LogUtil.info(Bootstrap.class, "Agro Tech One pronto.");

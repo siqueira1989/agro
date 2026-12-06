@@ -77,6 +77,7 @@ public class LoginServlet extends HttpServlet {
             }
 
             HttpSession session = req.getSession(true);
+            req.changeSessionId();   // evita fixação de sessão: novo id após autenticar
             session.setAttribute("usuarioLogado", pessoaLogada);
             session.setMaxInactiveInterval(30 * 60);
 
