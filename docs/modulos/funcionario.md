@@ -28,3 +28,4 @@
 ## Histórico
 - 2026-06-23 — corrigidos DIARIA→DIARISTA e insert sempre na tabela pai.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
+- 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)

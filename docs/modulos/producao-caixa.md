@@ -83,3 +83,4 @@ safra, mas não paga ninguém. O perfil soma:
   processamentos) apagados.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
 - 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)
+- 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)

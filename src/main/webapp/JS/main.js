@@ -4647,7 +4647,7 @@ function dcPerguntarIrColheita() {
             '<div class="modal-header"><h5 class="modal-title"><i class="fas fa-circle-check me-2 text-success"></i>Colheita concluída</h5>' +
             '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>' +
             '<div class="modal-body">Colheita concluída. Ir para Colheita e Estoque?</div>' +
-            '<div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" id="btnIrColheitaNao">Não, ficar aqui</button>' +
+            '<div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" id="btnIrColheitaNao">Não, ficar aqui</button>' +
             '<a class="btn btn-success" id="btnIrColheitaSim" href="' + AGRO_CTX + '/view/admin/colheitaestoque.jsp">Sim, ir para Colheita e Estoque</a></div>' +
             '</div></div></div>').appendTo('body');
     }
@@ -7734,7 +7734,7 @@ function ceOferecerRomaneio(idLote) {
             $m = $('<div class="modal fade" id="modalIrRomaneio" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><div class="modal-content">' +
                 '<div class="modal-header"><h5 class="modal-title text-dark">Lote finalizado</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>' +
                 '<div class="modal-body text-dark"><p class="mb-1">Lote finalizado. Seguir para o cadastro do romaneio?</p><small class="text-muted" id="irRomaneioInfo"></small></div>' +
-                '<div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Ficar aqui</button>' +
+                '<div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Ficar aqui</button>' +
                 '<button type="button" class="btn btn-success" id="btnIrRomaneio">Ir para o Romaneio</button></div>' +
                 '</div></div></div>').appendTo('body');
         }

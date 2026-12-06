@@ -108,3 +108,4 @@ Tipo de atividade "Processamento" (V29). Atividades com regime por caixa = Colhe
   - Motivo: o diário de Processamento nasce EM_ANDAMENTO com a linha da embalagem já baixada; sem isso, uma compra entre o Processar e o Finalizar mudaria o custo dela.
   - Efeito colateral (correção): `removerFuncionario`/`removerDespesa` e outros recálculos num diário CONCLUIDA reprecificavam os insumos já baixados pelo preço médio do dia; agora o custo de insumos de diário fechado não muda mais.
 - 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)
+- 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)
