@@ -85,8 +85,8 @@
             <div class="card shadow-sm mb-3">
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
                     <h6 class="text-info fw-bold mb-0"><i class="fas fa-box me-2"></i>Caixas Produzidas</h6>
-                    <button class="btn btn-info text-white btn-sm" id="btnNovaCaixa" data-bs-toggle="modal" data-bs-target="#modalCaixa">
-                        <i class="fas fa-plus me-1"></i>Registrar Caixas
+                    <button class="btn btn-primary btn-sm" id="btnNovaCaixa" data-bs-toggle="modal" data-bs-target="#modalCaixa">
+                        <i class="fas fa-plus-circle me-1"></i>Registrar Caixas
                     </button>
                 </div>
                 <div class="card-body p-0">
@@ -103,6 +103,27 @@
                     </div>
                 </div>
             </div>
+
+            <!-- CAIXAS LANÇADAS NO DIÁRIO DE CAMPO (somente leitura; edição é no Diário) -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <h6 class="text-success fw-bold mb-0"><i class="fas fa-book me-2"></i>Lançadas no Diário de Campo</h6>
+                    <small class="text-muted">Somente leitura — edite no Diário. Só diário <strong>Concluído</strong> entra no total a pagar.</small>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover mb-0">
+                            <thead class="table-light">
+                                <tr><th>Data</th><th>Atividade</th><th>Área / Talhão</th><th>Tipo de Caixa</th>
+                                    <th class="text-end">Caixas</th><th class="text-end">Preço</th><th class="text-end">Valor</th><th>Diário</th></tr>
+                            </thead>
+                            <tbody id="bodyCaixasDiario">
+                                <tr><td colspan="8" class="text-center text-muted py-3">Selecione um período.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- VALES + FECHAMENTO -->
@@ -110,8 +131,8 @@
             <div class="card shadow-sm mb-3">
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
                     <h6 class="text-warning fw-bold mb-0"><i class="fas fa-hand-holding-usd me-2"></i>Vales</h6>
-                    <button class="btn btn-warning btn-sm" data-bs-toggle="modal" data-bs-target="#modalVale">
-                        <i class="fas fa-plus me-1"></i>Novo Vale
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalVale">
+                        <i class="fas fa-plus-circle me-1"></i>Novo Vale
                     </button>
                 </div>
                 <div class="card-body p-0">
@@ -152,8 +173,8 @@
             </div>
         </div>
         <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-            <button class="btn btn-info text-white" id="btnSalvarCaixa"><i class="fas fa-save me-1"></i>Salvar</button>
+            <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
+            <button class="btn btn-success" id="btnSalvarCaixa"><i class="fas fa-save me-1"></i>Salvar</button>
         </div>
     </div></div>
 </div>
@@ -169,10 +190,12 @@
             <div id="alertaPreco" class="alert d-none"></div>
             <p class="small text-muted">Defina o preço por caixa. Marque "só este funcionário" para um preço específico
             (competência) que sobrepõe o preço geral do ano.</p>
+            <div class="table-responsive">
             <table class="table table-sm align-middle">
                 <thead class="table-light"><tr><th>Tipo de Caixa</th><th style="width:130px;">Preço (R$)</th><th style="width:130px;">Escopo</th><th></th></tr></thead>
                 <tbody id="bodyPrecos"></tbody>
             </table>
+            </div>
         </div>
         <div class="modal-footer">
             <button class="btn btn-secondary" data-bs-dismiss="modal">Fechar</button>
@@ -201,8 +224,8 @@
             <div class="mb-2"><label class="form-label">Descrição</label><input type="text" class="form-control" id="valeDescricao" maxlength="200"></div>
         </div>
         <div class="modal-footer">
-            <button class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-            <button class="btn btn-warning" id="btnSalvarVale"><i class="fas fa-save me-1"></i>Salvar</button>
+            <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
+            <button class="btn btn-success" id="btnSalvarVale"><i class="fas fa-save me-1"></i>Salvar</button>
         </div>
     </div></div>
 </div>
@@ -211,7 +234,7 @@
         <div class="card shadow-sm">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <h6 class="text-success fw-bold mb-0"><i class="fas fa-money-check-dollar me-2"></i>Pagamentos</h6>
-                <button class="btn btn-success btn-sm" id="btnGerarPagamento"><i class="fas fa-plus me-1"></i>Gerar Pagamento</button>
+                <button class="btn btn-primary btn-sm" id="btnGerarPagamento"><i class="fas fa-plus-circle me-1"></i>Gerar Pagamento</button>
             </div>
             <div class="card-body p-0"><div class="table-responsive">
                 <table class="table table-sm table-hover mb-0">

@@ -152,19 +152,61 @@ public class PontoEletronicoDAO {
                 + "FROM ponto_eletronico pe "
                 + "JOIN pessoa p ON p.idpessoa = pe.idpessoa "
                 + "WHERE pe.idpessoa = ? "
-                + "AND TO_CHAR(pe.dataregistro,'YYYY-MM') = ? "
+                // Antes: TO_CHAR(dataregistro,'YYYY-MM') = ?. Funcao sobre a coluna
+                // impede o uso do indice; trocado por intervalo de datas.
+                + "AND pe.dataregistro >= ? AND pe.dataregistro <= ? "
                 + "ORDER BY pe.dataregistro";
+        java.time.YearMonth ym = java.time.YearMonth.parse(periodo);
         List<PontoEletronico> lista = new ArrayList<>();
         PostgresConnection pc = new PostgresConnection();
         try (Connection c = pc.getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idFuncionario);
-            ps.setString(2, periodo);
+            ps.setDate(2, Date.valueOf(ym.atDay(1)));
+            ps.setDate(3, Date.valueOf(ym.atEndOfMonth()));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) lista.add(mapRow(rs));
             }
         }
         return lista;
+    }
+
+    /** Pontos do funcionário entre duas datas (inclusive) — usado nas validações de escala/jornada. */
+    public List<PontoEletronico> listarEntre(int idFuncionario, LocalDate de, LocalDate ate) throws SQLException {
+        String sql = "SELECT pe.*, p.nomepessoa, p.emailpessoa FROM ponto_eletronico pe "
+                + "JOIN pessoa p ON p.idpessoa = pe.idpessoa "
+                + "WHERE pe.idpessoa = ? AND pe.dataregistro >= ? AND pe.dataregistro <= ? ORDER BY pe.dataregistro";
+        List<PontoEletronico> lista = new ArrayList<>();
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, idFuncionario);
+            ps.setDate(2, Date.valueOf(de));
+            ps.setDate(3, Date.valueOf(ate));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) lista.add(mapRow(rs));
+            }
+        }
+        return lista;
+    }
+
+    /**
+     * V40: marca (ou desmarca, se motivo null) o ponto como trabalho em dia de FOLGA da escala.
+     * EXTRA: as horas do dia contam como hora extra pelas regras da folha já existentes
+     * (extra_minutos = total_minutos). PRODUCAO: não gera extra — o pagamento é por caixa (Diário/Produção).
+     */
+    public void definirTrabalhoEmFolga(int idFuncionario, LocalDate data, String motivo) throws SQLException {
+        String sql = "UPDATE ponto_eletronico SET trabalho_em_folga = ?, motivo_folga = ?, "
+                + "extra_minutos = CASE WHEN ? = 'EXTRA' THEN total_minutos ELSE extra_minutos END "
+                + "WHERE idpessoa = ? AND dataregistro = ?";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setBoolean(1, motivo != null);
+            ps.setString(2, motivo);
+            ps.setString(3, motivo);
+            ps.setInt(4, idFuncionario);
+            ps.setDate(5, Date.valueOf(data));
+            ps.executeUpdate();
+        }
     }
 
     public PontoEletronico buscarPorDia(int idFuncionario, LocalDate data)
@@ -337,6 +379,11 @@ public class PontoEletronicoDAO {
         p.setExtraMinutos(rs.getInt("extra_minutos"));
         p.setMinutosNoturnos(rs.getInt("minutos_noturnos"));
         p.setObservacao(rs.getString("observacao"));
+        // P1-13: coluna criada pela migração V21.
+        try { p.setFolgaCompensatoria(rs.getBoolean("folga_compensatoria")); }
+        catch (SQLException ignorada) { p.setFolgaCompensatoria(false); }
+        p.setTrabalhoEmFolga(rs.getBoolean("trabalho_em_folga"));
+        p.setMotivoFolga(rs.getString("motivo_folga"));
         p.setLatitude(rs.getBigDecimal("latitude"));
         p.setLongitude(rs.getBigDecimal("longitude"));
         p.setIpOrigem(rs.getString("ip_origem"));

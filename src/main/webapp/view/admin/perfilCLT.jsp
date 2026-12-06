@@ -28,6 +28,7 @@
                 </div>
                 <div class="d-flex gap-2 flex-wrap align-items-center">
                     <span id="badgeStatus" class="badge fs-6 px-3 py-2"></span>
+                    <a id="badgeEscala" href="<%=request.getContextPath()%>/view/admin/escalaCLT.jsp" class="badge fs-6 px-3 py-2 bg-secondary text-decoration-none" title="Escala 5x2">SEM ESCALA</a>
                     <div class="dropdown">
                         <button class="btn btn-outline-secondary btn-sm dropdown-toggle" data-bs-toggle="dropdown">
                             Alterar Status
@@ -140,8 +141,8 @@
                     <h6 class="text-success fw-bold mb-0">
                         <i class="fas fa-fingerprint me-2"></i>Registro de Ponto
                     </h6>
-                    <button class="btn btn-success btn-sm" id="btnNovoPonto" data-bs-toggle="modal" data-bs-target="#modalPonto">
-                        <i class="fas fa-plus me-1"></i>Lançar Ponto
+                    <button class="btn btn-primary btn-sm" id="btnNovoPonto" data-bs-toggle="modal" data-bs-target="#modalPonto">
+                        <i class="fas fa-plus-circle me-1"></i>Lançar Ponto
                     </button>
                 </div>
                 <div class="card-body p-0">
@@ -174,11 +175,12 @@
                     <h6 class="text-danger fw-bold mb-0">
                         <i class="fas fa-calendar-times me-2"></i>Faltas
                     </h6>
-                    <button class="btn btn-danger btn-sm" data-bs-toggle="modal" data-bs-target="#modalFalta">
-                        <i class="fas fa-plus me-1"></i>Registrar Falta
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalFalta">
+                        <i class="fas fa-plus-circle me-1"></i>Registrar Falta
                     </button>
                 </div>
                 <div class="card-body p-0">
+                    <div class="table-responsive">
                     <table class="table table-sm table-hover mb-0" id="tabelaFaltas">
                         <thead class="table-light">
                             <tr>
@@ -192,6 +194,7 @@
                             <tr><td colspan="4" class="text-center text-muted py-3">Nenhuma falta no período.</td></tr>
                         </tbody>
                     </table>
+                    </div>
                 </div>
             </div>
         </div>
@@ -205,11 +208,12 @@
                     <h6 class="text-warning fw-bold mb-0">
                         <i class="fas fa-hand-holding-usd me-2"></i>Vales
                     </h6>
-                    <button class="btn btn-warning btn-sm" data-bs-toggle="modal" data-bs-target="#modalVale">
-                        <i class="fas fa-plus me-1"></i>Novo Vale
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalVale">
+                        <i class="fas fa-plus-circle me-1"></i>Novo Vale
                     </button>
                 </div>
                 <div class="card-body p-0">
+                    <div class="table-responsive">
                     <table class="table table-sm table-hover mb-0">
                         <thead class="table-light">
                             <tr>
@@ -224,6 +228,7 @@
                             <tr><td colspan="5" class="text-center text-muted py-3">Nenhum vale no período.</td></tr>
                         </tbody>
                     </table>
+                    </div>
                 </div>
             </div>
 
@@ -284,9 +289,19 @@
                     <label class="form-label">Observação</label>
                     <input type="text" class="form-control" id="pontoObs" maxlength="200">
                 </div>
+                <div class="mt-2 d-none" id="blocoMotivoFolga">
+                    <div class="alert alert-warning py-2 mb-2" id="msgMotivoFolga"></div>
+                    <label class="form-label">Motivo do trabalho na folga *</label>
+                    <select class="form-select" id="pontoMotivo">
+                        <option value="">Selecione...</option>
+                        <option value="EXTRA">EXTRA — hora extra</option>
+                        <option value="PRODUCAO">PRODUCAO — por caixa</option>
+                    </select>
+                </div>
+                <div class="alert alert-warning mt-2 d-none" id="blocoConfirmarPonto"></div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
                 <button class="btn btn-success" id="btnSalvarPonto">
                     <i class="fas fa-save me-1"></i>Salvar
                 </button>
@@ -322,8 +337,8 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button class="btn btn-danger" id="btnSalvarFalta">
+                <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
+                <button class="btn btn-success" id="btnSalvarFalta">
                     <i class="fas fa-save me-1"></i>Salvar
                 </button>
             </div>
@@ -365,8 +380,8 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button class="btn btn-warning fw-bold" id="btnSalvarVale">
+                <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
+                <button class="btn btn-success fw-bold" id="btnSalvarVale">
                     <i class="fas fa-save me-1"></i>Salvar
                 </button>
             </div>
@@ -409,7 +424,7 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
                 <button class="btn btn-primary" id="btnSalvarSalario">
                     <i class="fas fa-save me-1"></i>Salvar
                 </button>
@@ -422,7 +437,7 @@
         <div class="card shadow-sm">
             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                 <h6 class="text-success fw-bold mb-0"><i class="fas fa-money-check-dollar me-2"></i>Pagamentos</h6>
-                <button class="btn btn-success btn-sm" id="btnGerarPagamento"><i class="fas fa-plus me-1"></i>Gerar Pagamento</button>
+                <button class="btn btn-primary btn-sm" id="btnGerarPagamento"><i class="fas fa-plus-circle me-1"></i>Gerar Pagamento</button>
             </div>
             <div class="card-body p-0"><div class="table-responsive">
                 <table class="table table-sm table-hover mb-0">

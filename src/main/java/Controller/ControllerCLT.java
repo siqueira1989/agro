@@ -84,8 +84,9 @@ public class ControllerCLT extends HttpServlet {
                 out.print(gson.toJson(lista));
             }
         } catch (Exception e) {
-            e.printStackTrace();
-            writeJson(resp, 500, false, "Erro: " + e.getMessage());
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerCLT.class, "Falha tratada em ControllerCLT.", e);
+            writeJson(resp, 500, false, "Erro: " + cod);
         }
     }
 
@@ -124,7 +125,9 @@ public class ControllerCLT extends HttpServlet {
         BigDecimal salarioRef = vinc != null ? vinc.getSalarioMensal() : f.getSalarioMensal();
         BigDecimal vheRef      = vinc != null ? vinc.getValorHoraExtra() : f.getValorHoraExtra();
         int jornadaRef         = vinc != null ? vinc.getCargaHorariaDiaria() : f.getCargaHorariaDiaria();
-        BigDecimal vheEfetivo  = valorHoraExtraEfetivo(salarioRef, jornadaRef, vheRef, diasUteisPeriodo);
+        // V41: hora extra do perfil alinhada à folha — divisor da vigência (220/210/200) na data de referência
+        // (último dia do período), em vez de salário ÷ (jornada × dias úteis). O Diário de Campo NÃO muda.
+        BigDecimal vheEfetivo  = valorHoraExtraEfetivo(salarioRef, jornadaRef, vheRef, YearMonth.parse(periodo).atEndOfMonth());
 
         Map<String, Object> perfil = new LinkedHashMap<>();
         perfil.put("funcionario", f);
@@ -180,7 +183,9 @@ public class ControllerCLT extends HttpServlet {
                 default -> writeJson(resp, 400, false, "Ação inválida: " + acao);
             }
         } catch (Exception e) {
-            writeJson(resp, 500, false, "Erro interno: " + e.getMessage());
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerCLT.class, "Falha tratada em ControllerCLT.", e);
+            writeJson(resp, 500, false, "Erro interno: " + cod);
         }
     }
 
@@ -390,6 +395,11 @@ public class ControllerCLT extends HttpServlet {
      * (&gt; 0), usa-o; caso contrário calcula a partir do salário:
      *   valorHora = salário / (diasUteis × jornada);  extra = valorHora × 1,50
      */
+    /** Hora extra exibida: valor cadastrado, senão hora da folha (divisor da vigência na data) × 1,5. */
+    BigDecimal valorHoraExtraEfetivo(BigDecimal salario, int jornada, BigDecimal manual, LocalDate ref) {
+        return Service.RegrasFolhaClt.horaExtraPerfil(salario, jornada, manual, Service.ParametrosFolhaService.divisorMensal(ref));
+    }
+
     private BigDecimal valorHoraExtraEfetivo(FuncionarioCLT f, int diasUteis) {
         return valorHoraExtraEfetivo(f.getSalarioMensal(), f.getCargaHorariaDiaria(),
                 f.getValorHoraExtra(), diasUteis);

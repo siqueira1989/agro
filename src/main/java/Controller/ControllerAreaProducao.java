@@ -74,8 +74,10 @@ public class ControllerAreaProducao extends HttpServlet {
             }
             out.flush();
         } catch (SQLException e) {
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerAreaProducao.class, "Falha tratada em ControllerAreaProducao.", e);
             writeJson(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
-                    "Erro ao buscar áreas: " + e.getMessage(), "page");
+                    "Erro ao buscar áreas: " + cod, "page");
         }
     }
 
@@ -112,6 +114,13 @@ public class ControllerAreaProducao extends HttpServlet {
         String complemento = getStr(jo, "complemento");
         Integer qtd = getInt(jo, "quantidadetotalplantasareaproducao");
         Integer numero = getInt(jo, "numero");
+        String cpfCnpj = getStr(jo, "cpfCnpjProdutor");
+        String docDigitos = cpfCnpj == null ? "" : cpfCnpj.replaceAll("[^0-9]", "");
+        if (!docDigitos.isEmpty() && docDigitos.length() != 11 && docDigitos.length() != 14) {
+            writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false,
+                    "CPF/CNPJ do produtor deve ter 11 ou 14 dígitos.", "page");
+            return;
+        }
 
         if (isBlank(propriedade) || isBlank(proprietario) || isBlank(sigla)) {
             writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false,
@@ -142,11 +151,20 @@ public class ControllerAreaProducao extends HttpServlet {
             area.setCep(cep != null ? cep : "");
             area.setComplemento(complemento != null ? complemento : "");
             area.setNumero(numero != null ? numero : 0);
+            area.setCpfCnpjProdutor(vazioParaNull(cpfCnpj));
+            area.setInscricaoEstadual(vazioParaNull(getStr(jo, "inscricaoEstadual")));
+            area.setLogradouro(vazioParaNull(getStr(jo, "logradouro")));
+            area.setBairro(vazioParaNull(getStr(jo, "bairro")));
+            area.setMunicipio(vazioParaNull(getStr(jo, "municipio")));
+            String uf = vazioParaNull(getStr(jo, "uf"));
+            area.setUf(uf == null ? null : uf.substring(0, Math.min(2, uf.length())).toUpperCase());
             dao.inserirComQuadras(area, quadras);   // qtd = soma das quadras
             writeJson(resp, HttpServletResponse.SC_OK, true, "Área cadastrada com sucesso!", "page");
         } catch (SQLException e) {
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerAreaProducao.class, "Falha tratada em ControllerAreaProducao.", e);
             writeJson(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
-                    "Erro ao cadastrar: " + e.getMessage(), "page");
+                    "Erro ao cadastrar: " + cod, "page");
         }
     }
 
@@ -180,6 +198,13 @@ public class ControllerAreaProducao extends HttpServlet {
         String complemento = getStr(jo, "complemento");
         Integer qtd = getInt(jo, "quantidadetotalplantasareaproducao");
         Integer numero = getInt(jo, "numero");
+        String cpfCnpj = getStr(jo, "cpfCnpjProdutor");
+        String docDigitos = cpfCnpj == null ? "" : cpfCnpj.replaceAll("[^0-9]", "");
+        if (!docDigitos.isEmpty() && docDigitos.length() != 11 && docDigitos.length() != 14) {
+            writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false,
+                    "CPF/CNPJ do produtor deve ter 11 ou 14 dígitos.", "page");
+            return;
+        }
 
         if (id == null || isBlank(propriedade) || isBlank(proprietario) || isBlank(sigla)) {
             writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false,
@@ -200,13 +225,22 @@ public class ControllerAreaProducao extends HttpServlet {
             area.setCep(cep != null ? cep : "");
             area.setComplemento(complemento != null ? complemento : "");
             area.setNumero(numero != null ? numero : 0);
+            area.setCpfCnpjProdutor(vazioParaNull(cpfCnpj));
+            area.setInscricaoEstadual(vazioParaNull(getStr(jo, "inscricaoEstadual")));
+            area.setLogradouro(vazioParaNull(getStr(jo, "logradouro")));
+            area.setBairro(vazioParaNull(getStr(jo, "bairro")));
+            area.setMunicipio(vazioParaNull(getStr(jo, "municipio")));
+            String uf = vazioParaNull(getStr(jo, "uf"));
+            area.setUf(uf == null ? null : uf.substring(0, Math.min(2, uf.length())).toUpperCase());
             area.setQuantidadeTotalPlantasAreaProducao(qtd != null ? qtd : 0);
             dao.update(area);
             dao.recomputarQtdPlantas(id);   // qtd sempre = soma das quadras ativas
             writeJson(resp, HttpServletResponse.SC_OK, true, "Área atualizada com sucesso!", "page");
         } catch (SQLException e) {
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerAreaProducao.class, "Falha tratada em ControllerAreaProducao.", e);
             writeJson(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
-                    "Erro ao atualizar: " + e.getMessage(), "page");
+                    "Erro ao atualizar: " + cod, "page");
         }
     }
 
@@ -223,8 +257,10 @@ public class ControllerAreaProducao extends HttpServlet {
             writeJson(resp, HttpServletResponse.SC_OK, true,
                     novaSituacao ? "Área ativada com sucesso!" : "Área desativada com sucesso!", "page");
         } catch (SQLException e) {
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerAreaProducao.class, "Falha tratada em ControllerAreaProducao.", e);
             writeJson(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
-                    "Erro ao alterar situação: " + e.getMessage(), "page");
+                    "Erro ao alterar situação: " + cod, "page");
         }
     }
 
@@ -250,8 +286,10 @@ public class ControllerAreaProducao extends HttpServlet {
             dao.recomputarQtdPlantas(idArea);
             writeJson(resp, HttpServletResponse.SC_OK, true, "Quadra adicionada!", "page");
         } catch (SQLException e) {
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerAreaProducao.class, "Falha tratada em ControllerAreaProducao.", e);
             writeJson(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
-                    "Erro ao adicionar quadra: " + e.getMessage(), "page");
+                    "Erro ao adicionar quadra: " + cod, "page");
         }
     }
 
@@ -272,12 +310,16 @@ public class ControllerAreaProducao extends HttpServlet {
             writeJson(resp, HttpServletResponse.SC_OK, true,
                     ativar ? "Quadra reativada!" : "Quadra desativada!", "page");
         } catch (SQLException e) {
+            // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
+            String cod = Util.LogUtil.erro(ControllerAreaProducao.class, "Falha tratada em ControllerAreaProducao.", e);
             writeJson(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
-                    "Erro ao alterar a quadra: " + e.getMessage(), "page");
+                    "Erro ao alterar a quadra: " + cod, "page");
         }
     }
 
     private boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }
+
+    private String vazioParaNull(String s) { return s == null || s.trim().isEmpty() ? null : s.trim(); }
 
     private String getStr(JsonObject jo, String campo) {
         return jo.has(campo) && !jo.get(campo).isJsonNull() ? jo.get(campo).getAsString() : null;

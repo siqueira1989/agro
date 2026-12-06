@@ -12,7 +12,12 @@
         </header>
 
         <div class="container-fluid content mt-2">
-            <h2 class="mb-2 text-white border bg-success p-2 rounded shadow-custom">Parceiros</h2>
+            <div class="mb-2 text-white border bg-success p-2 rounded shadow-custom d-flex justify-content-between align-items-center">
+                <h2 class="m-0">Parceiros</h2>
+                <a href="<%=request.getContextPath()%>/view/admin/CadastroParceiro.jsp" class="btn btn-primary btn-sm">
+                    <i class="fas fa-plus-circle me-1"></i> Cadastrar Parceiro
+                </a>
+            </div>
             <div id="alerta" class="alert d-none " role="alert"></div>
            
 
@@ -79,15 +84,6 @@
                 </div>
             </div>
 
-            <!-- HEADER + BOTÃO -->
-            <div class="row mb-3">
-                <div class="col text-end">
-                     <a href="http://localhost:8080/agro/view/admin/CadastroParceiro.jsp" class="btn btn-success">
-                          <i class="fas fa-user-plus"></i> Cadastrar Parceiro
-                    </a>
-                </div>
-            </div>
-
             <!-- ABAS DE FILTRO POR TIPO -->
             <ul class="nav nav-tabs mb-0">
                 <li class="nav-item"><a class="nav-link aba-tipo-parceiro active" href="#" data-tipo="">Todos</a></li>
@@ -125,7 +121,7 @@
 
         <!-- MODAL EDITAR PARCEIRO -->
         <div class="modal fade" id="modalParceiro" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-lg">
+            <div class="modal-dialog modal-lg modal-fullscreen-sm-down">
                 <div class="modal-content">
                     <div class="modal-header bg-success text-white">
                         <h5 class="modal-title"><i class="fas fa-user-edit me-2"></i>Editar Parceiro</h5>
@@ -200,7 +196,7 @@
                             </div>
                             <div class="col-md-7">
                                 <label class="form-label">Endereço</label>
-                                <input type="text" class="form-control" id="logradouro" readonly>
+                                <input type="text" class="form-control" id="logradouro" maxlength="120">
                             </div>
                             <div class="col-md-2">
                                 <label class="form-label">Nº</label>
@@ -210,15 +206,15 @@
                         <div class="row g-2 mt-1">
                             <div class="col-md-4">
                                 <label class="form-label">Bairro</label>
-                                <input type="text" class="form-control" id="bairro" readonly>
+                                <input type="text" class="form-control" id="bairro" maxlength="60">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label">Cidade</label>
-                                <input type="text" class="form-control" id="cidade" readonly>
+                                <input type="text" class="form-control" id="cidade" maxlength="60">
                             </div>
                             <div class="col-md-2">
                                 <label class="form-label">UF</label>
-                                <input type="text" class="form-control" id="uf" readonly>
+                                <input type="text" class="form-control" id="uf" maxlength="2" style="text-transform:uppercase">
                             </div>
                             <div class="col-md-2">
                                 <label class="form-label">Compl.</label>
@@ -227,7 +223,7 @@
                         </div>
                     </div>
                     <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
                         <button type="button" class="btn btn-success" id="btnSalvarParceiro">
                             <i class="fas fa-save me-1"></i>Salvar
                         </button>
@@ -253,7 +249,7 @@
 
             <!-- Rodapé com botões -->
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
                 <button type="button" class="btn btn-danger" id="btnConfirmarDesativar">
                     <i class="fas fa-user-slash me-1"></i> Desativar
                 </button>

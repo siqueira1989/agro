@@ -53,6 +53,10 @@
         <servlet-class>Controller.ControllerCLT</servlet-class>
     </servlet>
     <servlet>
+        <servlet-name>ControllerEscalaCLT</servlet-name>
+        <servlet-class>Controller.ControllerEscalaCLT</servlet-class>
+    </servlet>
+    <servlet>
         <servlet-name>ControllerDiarista</servlet-name>
         <servlet-class>Controller.ControllerDiarista</servlet-class>
     </servlet>
@@ -79,6 +83,18 @@
     <servlet>
         <servlet-name>ControllerDiarioCampo</servlet-name>
         <servlet-class>Controller.ControllerDiarioCampo</servlet-class>
+    </servlet>
+    <servlet>
+        <servlet-name>ControllerColheita</servlet-name>
+        <servlet-class>Controller.ControllerColheita</servlet-class>
+    </servlet>
+    <servlet>
+        <servlet-name>ControllerEmbalagem</servlet-name>
+        <servlet-class>Controller.ControllerEmbalagem</servlet-class>
+    </servlet>
+    <servlet>
+        <servlet-name>ControllerRomaneio</servlet-name>
+        <servlet-class>Controller.ControllerRomaneio</servlet-class>
     </servlet>
     <servlet>
         <servlet-name>ControllerMaquina</servlet-name>
@@ -133,6 +149,10 @@
         <url-pattern>/ControllerCLT</url-pattern>
     </servlet-mapping>
     <servlet-mapping>
+        <servlet-name>ControllerEscalaCLT</servlet-name>
+        <url-pattern>/ControllerEscalaCLT</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
         <servlet-name>ControllerDiarista</servlet-name>
         <url-pattern>/ControllerDiarista</url-pattern>
     </servlet-mapping>
@@ -159,6 +179,18 @@
     <servlet-mapping>
         <servlet-name>ControllerDiarioCampo</servlet-name>
         <url-pattern>/ControllerDiarioCampo</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>ControllerColheita</servlet-name>
+        <url-pattern>/ControllerColheita</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>ControllerEmbalagem</servlet-name>
+        <url-pattern>/ControllerEmbalagem</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>ControllerRomaneio</servlet-name>
+        <url-pattern>/ControllerRomaneio</url-pattern>
     </servlet-mapping>
     <servlet-mapping>
         <servlet-name>ControllerMaquina</servlet-name>
