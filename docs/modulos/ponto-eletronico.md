@@ -17,15 +17,20 @@
 
 ## Banco
 - `ponto_eletronico`; também escreve em `falta_funcionario`, `vale_funcionario`, `fechamento_folha_ponto`.
+- V40: `ponto_eletronico.trabalho_em_folga` + `motivo_folga` (EXTRA|PRODUCAO); lê `escala_clt`, `escala_clt_dia`, `parametro_jornada` (módulo CLT).
 
 ## Dependências
 - **CLT** usa as mesmas tabelas e DAOs (`FaltaFuncionarioDAO`, `ValeFuncionarioDAO`, `FechamentoFolhaDAO`) — coordenar.
 - **Diarista** grava presença em `ponto_eletronico`.
 - **Folha de Pagamento** lê o ponto (`PontoEletronicoDAO`).
 
+## Gancho da escala 5x2 (V40, autorizado só para isso)
+`salvar_ponto_manual`, `editar_ponto` e `registrar_ponto` chamam `Service/PontoValidacaoService` antes de gravar (só CLT **com** escala; SEM ESCALA só recebe o aviso na mensagem): dia de folga sem `motivo_folga` → HTTP 400 `{requerMotivo:true}`; alertas (6º dia consecutivo, teto semanal vigente 44/42/40, intrajornada < 1 h para jornada > 6 h, interjornada < 11 h — **os dois últimos são novos**) → HTTP 409 `{requerConfirmacao:true, avisos:[{codigo,msg}]}`; reenviar o mesmo JSON com `confirmar:true` (e `motivo_folga`). Depois de gravar, `PontoEletronicoDAO.definirTrabalhoEmFolga` marca o dia (EXTRA: `extra_minutos = total_minutos`). Novo: `PontoEletronicoDAO.listarEntre`. Telas: modal do perfil CLT (bloco de motivo + "Confirmar e salvar") e `pontoPost` do `pontoeletronico.jsp` (prompt do motivo e confirm).
+
 ## Pendências
-- [ ] —
+- [ ] Validar com o contador: EXTRA em dia de folga vira `extra_minutos = total` (1,5×); em domingo a folha aplica 100% (ver Pendências do módulo CLT).
 
 ## Histórico
 
+- 2026-12-06 — Gancho de escala 5x2/jornada (V40) no lançamento de ponto do CLT; ver seção acima e `clt.md`.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)

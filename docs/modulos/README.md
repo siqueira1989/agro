@@ -36,7 +36,7 @@ Dê à conversa o nome do módulo (ex.: "Módulo Classificação") para achá-la
 | 11 | Colheita e Estoque | `colheita` | ControllerColheita | Produção |
 | 12 | Folha de Pagamento | `folha-pagamento` | ControleColaborador | RH |
 | 13 | Funcionário | `funcionario` | ControllerFuncionario | RH |
-| 14 | Perfil CLT | `clt` | ControllerCLT | RH (Perfis) |
+| 14 | Perfil CLT (+ Escalas 5x2) | `clt` | ControllerCLT, ControllerEscalaCLT | RH (Perfis; Escalas CLT) |
 | 15 | Perfil Diarista | `diarista` | ControllerDiarista | RH (Perfis) |
 | 16 | Perfil Empreita | `empreita` | ControllerEmpreita | RH (Perfis) |
 | 17 | Perfil Produção (caixa) | `producao-caixa` | ControllerProducao | RH (Perfis) |
