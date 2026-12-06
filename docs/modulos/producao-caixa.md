@@ -82,3 +82,4 @@ safra, mas não paga ninguém. O perfil soma:
   (10 cx × R$ 2,00) e tipos diferentes → "—" nas duas. Dados de teste (pessoa 69, diários TESTE-PP-A/B, lote e
   processamentos) apagados.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
+- 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)

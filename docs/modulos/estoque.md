@@ -28,3 +28,4 @@
 ## Histórico
 
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
+- 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)

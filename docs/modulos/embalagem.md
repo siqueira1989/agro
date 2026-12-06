@@ -58,3 +58,4 @@ Insumo ligado: `categoria='EMBALAGEM'`, `grandeza='UNIDADE'`, `unidade='CX'`, `n
     5. Estoque de Insumos: as duas embalagens com a categoria Embalagem (filtro "Embalagens"); criar insumo EMBALAGEM por lá é recusado.
     6. Menu Configuração → Embalagens (abaixo de Estoque de Insumos); Colheita sem o botão e o modal antigos; "+ Embalagem" só lista as cadastradas e mostra o link.
   - Correção do erro reportado ("Tipo de caixa inválido" com "6,5"/"6.5"): normalização própria (`normalizarCodigo`), mensagem "Código da embalagem…", validação dos campos antes do código. A normalização da Despesas (`normalizarTipoCaixa`) não mudou. O campo "preço de compra" deixou de existir no cadastro (vem das entradas).
+- 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)

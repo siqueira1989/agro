@@ -56,3 +56,4 @@
 - 2026-12-06 — **EC 141/2026 (pedido do Gerente Geral, V40):** escalas 5x2 (FIXA/ROTATIVA), jornada por vigência (44/42/40), divisor da hora por data, trabalho em folga (EXTRA/PRODUCAO) e alertas no ponto. Tela nova Escalas CLT (RH). 15 testes JUnit 5 (`src/test/java/Service/CltEscalaTest.java`, `mvnw.cmd test`; JUnit 5 e surefire adicionados ao `pom.xml`). Ver "Regras da escala 5x2" e Pendências.
 - 2026-11-02 — Correção (teste geral do Gerente): `renderHeaderCLT` (main.js) usava a variável inexistente `vinculoAtivo` na última linha; o `ReferenceError` interrompia o carregamento do perfil (cards, ponto, faltas, vales, fechamento e pagamentos não renderizavam). Trocado por `temAtivo` (vínculo sem desligamento).
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
+- 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)
