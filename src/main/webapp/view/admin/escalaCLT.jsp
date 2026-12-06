@@ -143,8 +143,16 @@
                     <button class="btn btn-success" id="jvSalvar"><i class="fas fa-plus me-1"></i>Incluir vigência</button>
                 </div>
             </div>
+            <div class="card shadow-sm mt-3" style="max-width:900px">
+                <div class="card-header bg-white fw-semibold"><i class="fas fa-toggle-on me-1"></i>Chaves de cálculo (reversíveis, valem sem reiniciar)</div>
+                <div class="card-body">
+                    <div class="alert alert-warning small">Regras aplicadas por <strong>recomendação</strong> do Gerente Geral, autorizadas pelo usuário; <strong>dependem de validação do contador</strong>. Para voltar ao cálculo anterior: domingo = LEGADO, divisor = FIM_MES, validação sem escala = NAO.</div>
+                    <div id="chavesCorpo"></div>
+                </div>
+            </div>
         </div>
 
+        <!-- (chaves de cálculo ficam dentro da aba Jornada) -->
         <!-- ===== ALERTAS ===== -->
         <div class="tab-pane fade" id="tabAlertas">
             <div class="table-responsive rounded shadow-custom p-2">

@@ -28,6 +28,12 @@ public final class PontoRegras {
 
     public static List<Aviso> avaliar(PontoEletronico dia, Collection<PontoEletronico> vizinhos,
                                       ParametroJornada par) {
+        return avaliar(dia, vizinhos, par, true);
+    }
+
+    /** @param comEscala false = CLT sem escala: só teto semanal, intrajornada e interjornada (sem dias consecutivos) */
+    public static List<Aviso> avaliar(PontoEletronico dia, Collection<PontoEletronico> vizinhos,
+                                      ParametroJornada par, boolean comEscala) {
         List<Aviso> out = new ArrayList<>();
         Map<LocalDate, PontoEletronico> porData = new HashMap<>();
         for (PontoEletronico v : vizinhos) if (!v.getDataRegistro().equals(dia.getDataRegistro())) porData.put(v.getDataRegistro(), v);
@@ -39,7 +45,7 @@ public final class PontoRegras {
         while (trabalhou(porData.get(d.minusDays(back + 1)))) back++;
         while (trabalhou(porData.get(d.plusDays(fwd + 1)))) fwd++;
         int run = back + fwd + 1;
-        if (run > par.maxDiasConsecutivos()) {
+        if (comEscala && run > par.maxDiasConsecutivos()) {
             out.add(new Aviso("CONSECUTIVOS", "Este lançamento faz " + run + " dias seguidos de trabalho (limite: "
                     + par.maxDiasConsecutivos() + "); o " + (back + 1) + "º dia consecutivo exige confirmação."));
         }

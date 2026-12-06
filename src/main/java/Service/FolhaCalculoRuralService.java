@@ -126,6 +126,13 @@ public class FolhaCalculoRuralService {
             semanas.computeIfAbsent(seg, k -> new ArrayList<>());
         }
 
+        // V41 (aplicada por recomendação; validar com o contador): chaves reversíveis em parametro_folha_chave.
+        String domingoRegra = Model.Dao.ParametroFolhaChaveDAO.valor("domingo_regra");   // ESCALA | LEGADO
+        String divisorModo  = Model.Dao.ParametroFolhaChaveDAO.valor("divisor_modo");    // DIA | FIM_MES
+        Map<LocalDate, Boolean> escala = "ESCALA".equals(domingoRegra)
+                ? new Model.Dao.EscalaCltDAO().efetivo(id, primeiroDia, ultimoDia) : Map.of();
+        Map<LocalDate, Integer> refNormal = new HashMap<>(), ref100 = new HashMap<>(), refNoturno = new HashMap<>();
+
         int minutosExtraNormal = 0;
         int minutosExtra100    = 0;
         int minutosNoturnos    = 0;
@@ -161,14 +168,18 @@ public class FolhaCalculoRuralService {
                 if (p == null) continue;
                 if (diasModoAlt.contains(dia)) continue;  // dia de produção/empreita: sem extra/noturno CLT
                 minutosNoturnos += p.getMinutosNoturnos();
+                LocalDate refDiv = RegrasFolhaClt.dataRefDivisor(divisorModo, dia, ultimoDia);
+                refNoturno.merge(refDiv, p.getMinutosNoturnos(), Integer::sum);
 
                 boolean isDomingo = dia.getDayOfWeek() == DayOfWeek.SUNDAY;
-                if (isDomingo && !folga) {
-                    // Domingo sem compensação → todas as horas a 100%
+                if (RegrasFolhaClt.domingoPagaCem(isDomingo, folga, escala.get(dia), domingoRegra)) {
+                    // Domingo a 100%: sem escala, sem compensação na semana (regra anterior); com escala, só se o dia é FOLGA
                     minutosExtra100 += p.getTotalMinutos();
+                    ref100.merge(refDiv, p.getTotalMinutos(), Integer::sum);
                 } else {
-                    // Dia normal (ou domingo compensado) → só o excedente é extra normal
+                    // Dia normal (ou domingo compensado / domingo de trabalho da escala) → só o excedente é extra normal
                     minutosExtraNormal += p.getExtraMinutos();
+                    refNormal.merge(refDiv, p.getExtraMinutos(), Integer::sum);
                 }
             }
         }
@@ -183,21 +194,20 @@ public class FolhaCalculoRuralService {
         // nao salario/diasUteis. Com o divisor antigo, cada falta descontava
         // ~4,5% do salario em vez dos ~3,3% devidos.
         BigDecimal valorDia  = ParametrosFolhaService.valorDiaFolha(salario);
-        // EC 141/2026: divisor da hora (220/210/200) pela vigência do período — data = último dia do período.
-        BigDecimal valorHora = ParametrosFolhaService.valorHoraFolha(salario, jornadaHrs, ultimoDia);
+        // EC 141/2026: valor da hora pelo divisor da vigência (220/210/200) — da data de cada dia (DIA) ou do fim do período (FIM_MES).
+        final BigDecimal sal = salario; final int jh = jornadaHrs;
+        java.util.function.Function<LocalDate, BigDecimal> vh = d -> ParametrosFolhaService.valorHoraFolha(sal, jh, d);
+        boolean temVheCad = vheCadastrado != null && vheCadastrado.compareTo(BigDecimal.ZERO) > 0;
 
         // Hora extra normal: valor cadastrado se houver; senão hora × 1,5
-        BigDecimal valorHoraExtra = (vheCadastrado != null
-                && vheCadastrado.compareTo(BigDecimal.ZERO) > 0)
-                ? vheCadastrado
-                : valorHora.multiply(new BigDecimal("1.50"));
-
-        BigDecimal valorExtraNormal = horas(minutosExtraNormal).multiply(valorHoraExtra)
+        BigDecimal valorExtraNormal = (temVheCad
+                ? RegrasFolhaClt.somaPorHora(refNormal, d -> vheCadastrado, BigDecimal.ONE)
+                : RegrasFolhaClt.somaPorHora(refNormal, vh, new BigDecimal("1.50")))
                 .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal valorExtra100 = horas(minutosExtra100).multiply(valorHora)
-                .multiply(new BigDecimal("2.00")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal valorAdicNoturno = horas(minutosNoturnos).multiply(valorHora)
-                .multiply(FuncionarioCLT.ADICIONAL_NOTURNO_PCT).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal valorExtra100 = RegrasFolhaClt.somaPorHora(ref100, vh, new BigDecimal("2.00"))
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal valorAdicNoturno = RegrasFolhaClt.somaPorHora(refNoturno, vh, FuncionarioCLT.ADICIONAL_NOTURNO_PCT)
+                .setScale(2, RoundingMode.HALF_UP);
 
         BigDecimal descontoFaltas = valorDia.multiply(BigDecimal.valueOf(faltasInjust))
                 .setScale(2, RoundingMode.HALF_UP);

@@ -58,8 +58,11 @@ public class PontoValidacaoService {
         try (Connection c = new PostgresConnection().getConnection()) {
             if (!ehCLT(c, hip.getIdFuncionario())) return r;
             Boolean folga = escalaDAO.folgaNoDia(c, hip.getIdFuncionario(), d);
-            if (folga == null) { r.semEscala = true; return r; }
-            r.folga = folga;
+            boolean comEscala = folga != null;
+            r.semEscala = !comEscala;
+            // V41: CLT sem escala também recebe os alertas gerais (teto, intra e interjornada), nunca bloqueio de motivo
+            if (!comEscala && !"SIM".equals(Model.Dao.ParametroFolhaChaveDAO.valor("validacao_sem_escala"))) return r;
+            r.folga = comEscala && folga;
 
             List<PontoEletronico> viz = new ArrayList<>();
             PontoEletronico existente = null;
@@ -68,9 +71,9 @@ public class PontoValidacaoService {
                 if (p.getDataRegistro().equals(d)) existente = p;
                 viz.add(p);
             }
-            if (folga) r.motivo = exigirMotivo(motivo, existente != null ? existente.getMotivoFolga() : null);
+            if (comEscala && folga) r.motivo = exigirMotivo(motivo, existente != null ? existente.getMotivoFolga() : null);
             ParametroJornada par = paramDAO.vigenteEm(d);
-            List<Aviso> avisos = PontoRegras.avaliar(hip, viz, par);
+            List<Aviso> avisos = PontoRegras.avaliar(hip, viz, par, comEscala);
             if (!avisos.isEmpty() && !confirmar) {
                 throw new Bloqueio(409, "Há alertas neste lançamento. Confirme para gravar assim mesmo.", false, avisos);
             }

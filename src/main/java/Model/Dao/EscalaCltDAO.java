@@ -76,6 +76,13 @@ public class EscalaCltDAO {
         return out;
     }
 
+    /** Escala efetiva da pessoa (conexão própria) — usada pela folha. */
+    public SortedMap<LocalDate, Boolean> efetivo(int idpessoa, LocalDate de, LocalDate ate) throws SQLException {
+        try (Connection c = new PostgresConnection().getConnection()) {
+            return efetivo(c, idpessoa, de, ate);
+        }
+    }
+
     private Boolean resolver(List<Linha> cabs, Map<LocalDate, String> ov, LocalDate d) {
         Linha melhor = null;
         for (Linha l : cabs) {

@@ -87,7 +87,6 @@ public class FolhaCalculoService {
         // P1-9: divisor legal 30, não os dias úteis.
         BigDecimal valorDia  = ParametrosFolhaService.valorDiaFolha(salario);
         // EC 141/2026: divisor da hora pela vigência do período (último dia do mês).
-        BigDecimal valorHora = ParametrosFolhaService.valorHoraFolha(salario, jornada, mes.atEndOfMonth());
 
         BigDecimal descontoFaltas = valorDia.multiply(BigDecimal.valueOf(faltasInj))
                 .setScale(2, RoundingMode.HALF_UP);
@@ -98,9 +97,15 @@ public class FolhaCalculoService {
         BigDecimal descontoDsr = valorDia.multiply(BigDecimal.valueOf(semanasComFalta))
                 .setScale(2, RoundingMode.HALF_UP);
 
-        BigDecimal horasExtras = BigDecimal.valueOf(minutosExtras)
-                .divide(SESSENTA, 4, RoundingMode.HALF_UP);
-        BigDecimal valorExtras = horasExtras.multiply(valorHora).multiply(ADICIONAL_HORA_EXTRA)
+        // V41: valor da hora de cada dia pela vigência da data (divisor_modo = DIA) ou do fim do mês (FIM_MES).
+        String divisorModo = Model.Dao.ParametroFolhaChaveDAO.valor("divisor_modo");
+        java.util.Map<java.time.LocalDate, Integer> minPorRef = new java.util.HashMap<>();
+        for (Model.Model.PontoEletronico pt : pontoDAO.listarPorMes(idFuncionario, periodo)) {
+            minPorRef.merge(RegrasFolhaClt.dataRefDivisor(divisorModo, pt.getDataRegistro(), mes.atEndOfMonth()),
+                    pt.getExtraMinutos(), Integer::sum);
+        }
+        BigDecimal valorExtras = RegrasFolhaClt.somaPorHora(minPorRef,
+                d -> ParametrosFolhaService.valorHoraFolha(salario, jornada, d), ADICIONAL_HORA_EXTRA)
                 .setScale(2, RoundingMode.HALF_UP);
 
         BigDecimal remuneracao = salario.add(valorExtras)

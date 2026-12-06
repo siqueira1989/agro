@@ -51,6 +51,7 @@ public class ControllerEscalaCLT extends HttpServlet {
         try (Connection c = new PostgresConnection().getConnection()) {
             switch (acao) {
                 case "parametros" -> out.print(gson.toJson(paramDAO.listar()));
+                case "chaves" -> out.print(gson.toJson(new Model.Dao.ParametroFolhaChaveDAO().listar()));
                 case "resumo" -> out.print(gson.toJson(resumo(c, req.getParameter("id"))));
                 case "colaboradores" -> out.print(gson.toJson(colaboradores(c)));
                 case "turmas" -> out.print(gson.toJson(turmas(c)));
@@ -210,6 +211,10 @@ public class ControllerEscalaCLT extends HttpServlet {
                 case "gerarRevezamento" -> msg = gerarRevezamento(b, usuario);
                 case "salvarDias" -> msg = salvarDias(b, usuario);
                 case "incluirVigencia" -> msg = incluirVigencia(b);
+                case "salvarChave" -> {
+                    new Model.Dao.ParametroFolhaChaveDAO().salvar(str(b, "chave"), str(b, "valor"), usuario);
+                    msg = "Chave " + str(b, "chave") + " = " + str(b, "valor") + " salva (vale em até 15 s, sem reiniciar).";
+                }
                 default -> { resp.setStatus(400); out.print(json(false, "Ação inválida: " + acao)); return; }
             }
             out.print(json(true, msg));

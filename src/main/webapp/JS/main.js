@@ -6684,6 +6684,7 @@ $(document).ready(function () {
     escCarregarTurmas();
     escGrade();
     escJornada();
+    escChaves();
     escAlertas();
 
     $('#gradeBuscar').on('click', escGrade);
@@ -6805,6 +6806,22 @@ function escJornada() {
         const tb = $('#jornadaCorpo').empty();
         l.forEach(p => tb.append('<tr><td>' + p.vigenciaInicio.split('-').reverse().join('/') + '</td><td>' + p.horasSemanais + ' h</td><td>' + p.divisorMensal
             + '</td><td>' + p.maxDiasConsecutivos + '</td><td>' + p.domingoFolgaACadaSemanas + '</td><td>' + escEsc(p.descricao || '') + '</td></tr>'));
+    });
+}
+
+/** Chaves de cálculo (V41): lista e troca de valor; o servidor valida os valores permitidos. */
+function escChaves() {
+    $.getJSON(AGRO_CTX + '/ControllerEscalaCLT?acao=chaves', function (l) {
+        const box = $('#chavesCorpo').empty();
+        l.forEach(c => {
+            const opts = (c.permitidos || []).map(v => '<option' + (v === c.valor ? ' selected' : '') + '>' + escEsc(v) + '</option>').join('');
+            box.append('<div class="row g-2 align-items-center mb-2 border-bottom pb-2"><div class="col-md-3"><code>' + escEsc(c.chave) + '</code></div>'
+                + '<div class="col-md-2"><select class="form-select form-select-sm chave-sel" data-chave="' + escEsc(c.chave) + '">' + opts + '</select></div>'
+                + '<div class="col-md-7 small text-muted">' + escEsc(c.descricao || '') + '</div></div>');
+        });
+        $('.chave-sel').on('change', function () {
+            escPost({ acao: 'salvarChave', chave: $(this).data('chave'), valor: $(this).val() }, escChaves);
+        });
     });
 }
 
