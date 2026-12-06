@@ -31,6 +31,10 @@ public class PontoEletronico {
      */
     private boolean folgaCompensatoria;
 
+    /** V40: ponto lançado em dia de FOLGA da escala 5x2; motivo EXTRA ou PRODUCAO. */
+    private boolean trabalhoEmFolga;
+    private String  motivoFolga;
+
     // ── auditoria (Portaria 671) — ação do gestor que registra ──
     private BigDecimal latitude;          // reservado p/ app móvel futuro
     private BigDecimal longitude;
@@ -131,4 +135,8 @@ public class PontoEletronico {
 
     public boolean isFolgaCompensatoria()          { return folgaCompensatoria; }
     public void setFolgaCompensatoria(boolean v)   { this.folgaCompensatoria = v; }
+    public boolean isTrabalhoEmFolga()             { return trabalhoEmFolga; }
+    public void setTrabalhoEmFolga(boolean v)      { this.trabalhoEmFolga = v; }
+    public String getMotivoFolga()                 { return motivoFolga; }
+    public void setMotivoFolga(String v)           { this.motivoFolga = v; }
 }

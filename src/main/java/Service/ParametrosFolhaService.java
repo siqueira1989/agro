@@ -70,6 +70,9 @@ public final class ParametrosFolhaService {
      */
     private static final BigDecimal HORAS_MENSAIS_POR_HORA_DIARIA = new BigDecimal("27.5");
 
+    /** Divisor da jornada de 44 h (= 27,5 × 8); vale até 14/12/2026 e quando não há vigência cadastrada. */
+    private static final BigDecimal DIVISOR_PADRAO_44H = new BigDecimal("220");
+
     /** Validade do cache de feriados: um cadastro novo vale sem reiniciar o Tomcat. */
     private static final long TTL_CACHE_MS = 60L * 60L * 1000L;
 
@@ -124,9 +127,37 @@ public final class ParametrosFolhaService {
      * noturno.</p>
      */
     public static BigDecimal valorHoraFolha(BigDecimal salarioMensal, int jornadaDiaria) {
+        return valorHoraFolhaComDivisor(salarioMensal, jornadaDiaria, DIVISOR_PADRAO_44H);
+    }
+
+    /**
+     * Valor da hora normal com o divisor da jornada VIGENTE na data de referência (EC 141/2026):
+     * 220 (44 h) → 210 (42 h, a partir de 15/12/2026) → 200 (40 h, a partir de 15/12/2027).
+     * A data é a do período/trabalho — nunca a data de hoje —, então um período já fechado antes
+     * de 15/12/2026 continua valendo com 220 mesmo se recalculado depois.
+     * Os valores vêm de parametro_jornada (a validar pelo jurídico/contador).
+     */
+    public static BigDecimal valorHoraFolha(BigDecimal salarioMensal, int jornadaDiaria, LocalDate dataReferencia) {
+        return valorHoraFolhaComDivisor(salarioMensal, jornadaDiaria, divisorMensal(dataReferencia));
+    }
+
+    /** Divisor mensal da hora (para jornada de 8 h/dia) vigente na data; sem banco ou sem vigência, 220. */
+    public static BigDecimal divisorMensal(LocalDate dataReferencia) {
+        try {
+            return new Model.Dao.ParametroJornadaDAO().vigenteEm(dataReferencia).divisorMensal();
+        } catch (SQLException e) {
+            LogUtil.aviso(ParametrosFolhaService.class,
+                    "Não foi possível ler parametro_jornada; usando o divisor padrão 220.", e);
+            return DIVISOR_PADRAO_44H;
+        }
+    }
+
+    /** Cálculo puro: divisor mensal informado é o de jornada de 8 h; outras jornadas diárias escalam proporcionalmente. */
+    public static BigDecimal valorHoraFolhaComDivisor(BigDecimal salarioMensal, int jornadaDiaria, BigDecimal divisorMensal8h) {
         if (salarioMensal == null || salarioMensal.signum() <= 0) return BigDecimal.ZERO;
         int jornada = jornadaDiaria > 0 ? jornadaDiaria : 8;
-        BigDecimal horasMensais = HORAS_MENSAIS_POR_HORA_DIARIA.multiply(BigDecimal.valueOf(jornada));
+        BigDecimal horasMensais = divisorMensal8h.multiply(BigDecimal.valueOf(jornada))
+                .divide(BigDecimal.valueOf(8), 6, RoundingMode.HALF_UP);
         return salarioMensal.divide(horasMensais, 4, RoundingMode.HALF_UP);
     }
 

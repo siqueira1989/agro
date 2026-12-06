@@ -28,6 +28,7 @@
                 </div>
                 <div class="d-flex gap-2 flex-wrap align-items-center">
                     <span id="badgeStatus" class="badge fs-6 px-3 py-2"></span>
+                    <a id="badgeEscala" href="<%=request.getContextPath()%>/view/admin/escalaCLT.jsp" class="badge fs-6 px-3 py-2 bg-secondary text-decoration-none" title="Escala 5x2">SEM ESCALA</a>
                     <div class="dropdown">
                         <button class="btn btn-outline-secondary btn-sm dropdown-toggle" data-bs-toggle="dropdown">
                             Alterar Status
@@ -288,6 +289,16 @@
                     <label class="form-label">Observação</label>
                     <input type="text" class="form-control" id="pontoObs" maxlength="200">
                 </div>
+                <div class="mt-2 d-none" id="blocoMotivoFolga">
+                    <div class="alert alert-warning py-2 mb-2" id="msgMotivoFolga"></div>
+                    <label class="form-label">Motivo do trabalho na folga *</label>
+                    <select class="form-select" id="pontoMotivo">
+                        <option value="">Selecione...</option>
+                        <option value="EXTRA">EXTRA — hora extra</option>
+                        <option value="PRODUCAO">PRODUCAO — por caixa</option>
+                    </select>
+                </div>
+                <div class="alert alert-warning mt-2 d-none" id="blocoConfirmarPonto"></div>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>

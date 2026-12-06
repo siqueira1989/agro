@@ -183,7 +183,8 @@ public class FolhaCalculoRuralService {
         // nao salario/diasUteis. Com o divisor antigo, cada falta descontava
         // ~4,5% do salario em vez dos ~3,3% devidos.
         BigDecimal valorDia  = ParametrosFolhaService.valorDiaFolha(salario);
-        BigDecimal valorHora = ParametrosFolhaService.valorHoraFolha(salario, jornadaHrs);
+        // EC 141/2026: divisor da hora (220/210/200) pela vigência do período — data = último dia do período.
+        BigDecimal valorHora = ParametrosFolhaService.valorHoraFolha(salario, jornadaHrs, ultimoDia);
 
         // Hora extra normal: valor cadastrado se houver; senão hora × 1,5
         BigDecimal valorHoraExtra = (vheCadastrado != null

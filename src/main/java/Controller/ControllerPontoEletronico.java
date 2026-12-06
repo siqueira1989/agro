@@ -40,6 +40,7 @@ public class ControllerPontoEletronico extends HttpServlet {
     private final FaltaFuncionarioDAO faltaDAO = new FaltaFuncionarioDAO();
     private final ValeFuncionarioDAO  valeDAO  = new ValeFuncionarioDAO();
     private final FolhaCalculoService svc      = new FolhaCalculoService();
+    private final Service.PontoValidacaoService validacao = new Service.PontoValidacaoService();
 
     // ── GET — retorna JSON para o frontend ───────────────────────────────────
     @Override
@@ -110,6 +111,16 @@ public class ControllerPontoEletronico extends HttpServlet {
                     out.write("{\"ok\":false,\"msg\":\"Ação desconhecida: " + esc(acao) + "\"}");
                 }
             }
+        } catch (Service.PontoValidacaoService.Bloqueio bl) {
+            // V40: falta motivo (dia de folga, 400) ou há alertas a confirmar (409) — nada foi gravado.
+            resp.setStatus(bl.status);
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("ok", false);
+            r.put("msg", bl.getMessage());
+            r.put("requerMotivo", bl.requerMotivo);
+            r.put("requerConfirmacao", bl.status == 409);
+            r.put("avisos", bl.avisos);
+            out.write(gson.toJson(r));
         } catch (Exception e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
             String cod = Util.LogUtil.erro(ControllerPontoEletronico.class, "Falha tratada em ControllerPontoEletronico.", e);
@@ -134,7 +145,22 @@ public class ControllerPontoEletronico extends HttpServlet {
                 ? LocalTime.parse(b.get("hora").getAsString())
                 : LocalTime.now().withSecond(0).withNano(0);
 
-        PontoEletronico p = pontoDAO.registrarMarcacao(id, data, campo, hora);
+        // V40: escala 5x2 / jornada vigente (só CLT com escala; sem escala não valida)
+        PontoEletronico hip = pontoDAO.buscarPorDia(id, data);
+        if (hip == null) { hip = new PontoEletronico(); hip.setIdFuncionario(id); hip.setDataRegistro(data); }
+        hip = copia(hip);
+        switch (campo) {
+            case "entrada1" -> hip.setEntrada1(hora);
+            case "saida1"   -> hip.setSaida1(hora);
+            case "entrada2" -> hip.setEntrada2(hora);
+            case "saida2"   -> hip.setSaida2(hora);
+            default -> { }
+        }
+        Service.PontoValidacaoService.Resultado v = validar(hip, b);
+
+        pontoDAO.registrarMarcacao(id, data, campo, hora);
+        aplicarFolga(v, id, data);
+        PontoEletronico p = pontoDAO.buscarPorDia(id, data);
 
         // e-mail de comprovante (assíncrono — não bloqueia resposta)
         new Thread(() -> EmailUtil.enviarComprovantePonto(
@@ -142,7 +168,7 @@ public class ControllerPontoEletronico extends HttpServlet {
                 labelCampo(campo), hora, data)).start();
 
         return Map.of("ok", true,
-                "msg", "Ponto registrado: " + labelCampo(campo) + " às " + hora.format(FMT_TIME),
+                "msg", "Ponto registrado: " + labelCampo(campo) + " às " + hora.format(FMT_TIME) + avisoEscala(v),
                 "ponto", p);
     }
 
@@ -157,8 +183,10 @@ public class ControllerPontoEletronico extends HttpServlet {
         p.setSaida2(parseTime(b, "saida2"));
         p.setObservacao(strOr(b, "observacao", ""));
         preencherAuditoria(p, req);
+        Service.PontoValidacaoService.Resultado v = validar(copia(p), b);
         pontoDAO.salvarRegistroCompleto(p);
-        return Map.of("ok", true, "msg", "Registro salvo com sucesso.");
+        aplicarFolga(v, p.getIdFuncionario(), p.getDataRegistro());
+        return Map.of("ok", true, "msg", "Registro salvo com sucesso." + avisoEscala(v));
     }
 
     /** Preenche os dados de auditoria (Portaria 671) da ação do gestor. */
@@ -200,8 +228,10 @@ public class ControllerPontoEletronico extends HttpServlet {
         p.setSaida2(parseTime(b, "saida2"));
         p.setObservacao(strOr(b, "observacao", ""));
         preencherAuditoria(p, req);
+        Service.PontoValidacaoService.Resultado v = validar(copia(p), b);
         try {
             pontoDAO.atualizarPorId(p);
+            aplicarFolga(v, p.getIdFuncionario(), p.getDataRegistro());
         } catch (SQLException e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
             String cod = Util.LogUtil.erro(ControllerPontoEletronico.class, "Falha tratada em ControllerPontoEletronico.", e);
@@ -211,7 +241,7 @@ public class ControllerPontoEletronico extends HttpServlet {
             }
             throw e;
         }
-        return Map.of("ok", true, "msg", "Registro atualizado com sucesso.");
+        return Map.of("ok", true, "msg", "Registro atualizado com sucesso." + avisoEscala(v));
     }
 
     private Map<String, Object> excluirPonto(JsonObject b) throws Exception {
@@ -272,6 +302,37 @@ public class ControllerPontoEletronico extends HttpServlet {
         return Map.of("ok", true,
                 "msg", "Folha fechada com sucesso! Resumo enviado por e-mail.",
                 "fechamento", f);
+    }
+
+    // ── V40: gancho de escala 5x2 / jornada ────────────────────────────────────
+
+    /** Cópia do ponto com o total calculado, para validar sem mexer no objeto que será gravado. */
+    private PontoEletronico copia(PontoEletronico o) {
+        PontoEletronico c = new PontoEletronico();
+        c.setIdPonto(o.getIdPonto()); c.setIdFuncionario(o.getIdFuncionario()); c.setDataRegistro(o.getDataRegistro());
+        c.setEntrada1(o.getEntrada1()); c.setSaida1(o.getSaida1()); c.setEntrada2(o.getEntrada2()); c.setSaida2(o.getSaida2());
+        return c;
+    }
+
+    /** Valida contra escala e jornada vigente; lança Bloqueio (motivo/confirmação). Entrada inválida segue o caminho antigo. */
+    private Service.PontoValidacaoService.Resultado validar(PontoEletronico hip, JsonObject b) throws SQLException {
+        try {
+            Service.CalculoPontoRural.calcular(hip, TipoAtividadeRural.LAVOURA, 480);
+        } catch (IllegalArgumentException e) {
+            return new Service.PontoValidacaoService.Resultado();   // horários inválidos: o DAO recusa como antes
+        }
+        boolean confirmar = b.has("confirmar") && !b.get("confirmar").isJsonNull() && b.get("confirmar").getAsBoolean();
+        String motivo = b.has("motivo_folga") && !b.get("motivo_folga").isJsonNull() ? b.get("motivo_folga").getAsString() : null;
+        return validacao.avaliar(hip, motivo, confirmar);
+    }
+
+    private void aplicarFolga(Service.PontoValidacaoService.Resultado v, int id, LocalDate data) throws SQLException {
+        if (v.semEscala) return;
+        pontoDAO.definirTrabalhoEmFolga(id, data, v.folga ? v.motivo : null);
+    }
+
+    private String avisoEscala(Service.PontoValidacaoService.Resultado v) {
+        return v.semEscala ? " Atenção: colaborador SEM ESCALA — cadastre a escala 5x2 (nenhuma validação de folga/jornada foi aplicada)." : "";
     }
 
     // ── utilidades ────────────────────────────────────────────────────────────

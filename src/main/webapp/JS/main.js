@@ -2472,7 +2472,11 @@ function CarregarFuncionarios() {
                         { data: 'cpfPf',  defaultContent: '-' },
                         { data: 'cargo',  defaultContent: '-' },
                         { data: 'tipoFuncionario', defaultContent: '-',
-                          render: function (v) { return labelTipo(v); } },
+                          render: function (v, tp, row) {
+                              // V40 (módulo CLT): selo da escala 5x2 ao lado do tipo CLT
+                              return labelTipo(v) + (tp === 'display' && v === 'CLT'
+                                  ? ' <span class="badge text-bg-warning selo-escala-clt" data-id="' + row.idPessoa + '">SEM ESCALA</span>' : '');
+                          } },
                         { data: 'emailPessoa', defaultContent: '-' },
                         { data: 'situacaoPessoa', defaultContent: false,
                           render: function (v) {
@@ -2486,7 +2490,8 @@ function CarregarFuncionarios() {
                     ],
                     language: { url: DT_IDIOMA_URL },
                     order: [[1, 'asc']],
-                    columnDefs: [{ targets: -1, className: 'text-center' }]
+                    columnDefs: [{ targets: -1, className: 'text-center' }],
+                    drawCallback: preencherSelosEscalaCLT
                 });
 
                 $.fn.dataTable.ext.search.push(function (settings, data) {
@@ -2502,6 +2507,17 @@ function CarregarFuncionarios() {
             }
         },
         error: function () { mostrarAlerta('Erro ao carregar funcionários.', 'danger', '#alerta', 5000); }
+    });
+}
+
+/** V40 (módulo CLT): preenche o selo SEM ESCALA / FIXA / ROTATIVA dos CLT da lista. Usado em: Colaboradores.jsp */
+function preencherSelosEscalaCLT() {
+    if (!$('.selo-escala-clt').length) return;
+    $.getJSON(AGRO_CTX + '/ControllerEscalaCLT?acao=resumo', function (m) {
+        $('.selo-escala-clt').each(function () {
+            var e = m[$(this).data('id')];
+            if (e && e.status !== 'SEM ESCALA') $(this).text('Escala ' + e.status).attr('class', 'badge text-bg-info selo-escala-clt');
+        });
     });
 }
 
@@ -3465,6 +3481,12 @@ function initPerfilCLT() {
     $('#btnSalvarPonto').on('click', function () {
         salvarPontoCLT(idFuncionario);
     });
+    // mudou data/horário: os alertas precisam ser reavaliados pelo servidor
+    $('#pontoData, #pontoEntrada1, #pontoSaida1, #pontoEntrada2, #pontoSaida2').on('change', function () {
+        window.__pontoConfirmar = false;
+        $('#blocoConfirmarPonto').addClass('d-none').empty();
+        $('#btnSalvarPonto').html('<i class="fas fa-save me-1"></i>Salvar');
+    });
 
     // "Lançar Ponto" sempre abre em modo novo (limpa o modo edição)
     $('#btnNovoPonto').on('click', function () {
@@ -3508,6 +3530,7 @@ function carregarPerfilCLT(idFuncionario, periodo) {
             renderTabelaFaltas(data.faltas || []);
             renderTabelaVales(data.vales || []);
             if (data.fechamento) renderFechamento(data.fechamento);
+            carregarSeloEscalaCLT(idFuncionario);
             window.__pgCtx = { id: parseInt(idFuncionario), periodo: periodo, tipo: 'CLT',
                 valor: data.fechamento ? data.fechamento.salarioLiquido : 0 };
             carregarPagamentos();
@@ -3710,7 +3733,10 @@ function salvarPontoCLT(idFuncionario) {
         dataregistro: data,
         entrada1: $('#pontoEntrada1').val() || null, saida1: $('#pontoSaida1').val() || null,
         entrada2: $('#pontoEntrada2').val() || null, saida2: $('#pontoSaida2').val() || null,
-        observacao: $('#pontoObs').val()
+        observacao: $('#pontoObs').val(),
+        // V40: dia de folga da escala exige motivo; alertas (6º dia, teto semanal, intra/interjornada) exigem confirmação
+        motivo_folga: $('#pontoMotivo').val() || null,
+        confirmar: !!window.__pontoConfirmar
     };
     if (editId) payload.idponto = editId;
 
@@ -3721,13 +3747,51 @@ function salvarPontoCLT(idFuncionario) {
         success: function (r) {
             if (r.ok) {
                 window.__pontoEditId = null;
+                resetAvisosPontoCLT();
                 $('#modalPonto').modal('hide');
                 carregarPerfilCLT(idFuncionario, $('#inputPeriodo').val());
+                if (r.msg && r.msg.indexOf('SEM ESCALA') >= 0) mostrarAlerta(r.msg, 'warning', '#alerta', 7000);
             } else {
                 mostrarAlerta(r.msg, 'danger', '#alertaPonto', 4000);
             }
         },
-        error: function () { mostrarAlerta('Erro ao salvar ponto.', 'danger', '#alertaPonto', 4000); }
+        error: function (xhr) {
+            var r = xhr.responseJSON || {};
+            if (r.requerMotivo) {
+                $('#msgMotivoFolga').text(r.msg);
+                $('#blocoMotivoFolga').removeClass('d-none');
+                $('#alertaPonto').addClass('d-none');
+            } else if (r.requerConfirmacao) {
+                var li = (r.avisos || []).map(function (a) { return '<li>' + $('<div>').text(a.msg).html() + '</li>'; }).join('');
+                $('#blocoConfirmarPonto').html('<strong>Atenção:</strong><ul class="mb-1">' + li + '</ul>Clique em <em>Confirmar e salvar</em> para gravar assim mesmo.').removeClass('d-none');
+                window.__pontoConfirmar = true;
+                $('#btnSalvarPonto').html('<i class="fas fa-check me-1"></i>Confirmar e salvar');
+            } else {
+                mostrarAlerta(r.msg || 'Erro ao salvar ponto.', 'danger', '#alertaPonto', 4000);
+            }
+        }
+    });
+}
+
+/** Limpa o estado de motivo/confirmação do modal de ponto (novo lançamento ou campo alterado). */
+function resetAvisosPontoCLT() {
+    window.__pontoConfirmar = false;
+    $('#blocoConfirmarPonto').addClass('d-none').empty();
+    $('#blocoMotivoFolga').addClass('d-none');
+    $('#pontoMotivo').val('');
+    $('#btnSalvarPonto').html('<i class="fas fa-save me-1"></i>Salvar');
+}
+
+/** Selo da escala 5x2 no perfil: SEM ESCALA / FIXA / ROTATIVA. */
+function carregarSeloEscalaCLT(id) {
+    $.getJSON(AGRO_CTX + '/ControllerEscalaCLT?acao=resumo&id=' + id, function (m) {
+        var e = m[id];
+        var $b = $('#badgeEscala');
+        if (!e || e.status === 'SEM ESCALA') { $b.text('SEM ESCALA').attr('class', 'badge fs-6 px-3 py-2 bg-warning text-dark text-decoration-none'); return; }
+        var nomes = ['', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+        var txt = e.status === 'FIXA' ? 'Escala 5x2 fixa: folga ' + e.folgas.map(function (d) { return nomes[d]; }).join('+')
+                                      : 'Escala 5x2 rotativa' + (e.turma ? ' — ' + e.turma : '');
+        $b.text(txt).attr('class', 'badge fs-6 px-3 py-2 bg-info text-dark text-decoration-none');
     });
 }
 
@@ -3745,6 +3809,7 @@ function editarPontoCLT(idPonto) {
     $('#pontoSaida2').val(p.saida2 || '');
     $('#pontoObs').val(p.observacao || '');
     $('#alertaPonto').addClass('d-none');
+    resetAvisosPontoCLT();
     bootstrap.Modal.getOrCreateInstance(document.getElementById('modalPonto')).show();
 }
 
@@ -3771,6 +3836,7 @@ function resetModalPonto() {
     $('#pontoData').val(hojeIso);
     $('#pontoEntrada1, #pontoSaida1, #pontoEntrada2, #pontoSaida2, #pontoObs').val('');
     $('#alertaPonto').addClass('d-none');
+    resetAvisosPontoCLT();
 }
 
 function salvarFaltaCLT(idFuncionario) {
@@ -6540,8 +6606,18 @@ function pontoPost(payload, onOk, onFail) {
             if (res.ok) { if (onOk) onOk(res); }
             else mostrarAlerta(res.msg, 'danger', '#alerta', 6000);
         },
-        error: function () {
-            mostrarAlerta('Erro de conexão.', 'danger', '#alerta', 5000);
+        error: function (xhr) {
+            var r = xhr.responseJSON || {};
+            // V40: dia de folga da escala → pede o motivo; alertas de jornada → pedem confirmação. Reenvia a mesma ação.
+            if (r.requerMotivo) {
+                var m = (prompt(r.msg + '\n\nDigite EXTRA ou PRODUCAO:') || '').trim().toUpperCase();
+                if (m) { payload.motivo_folga = m; return pontoPost(payload, onOk, onFail); }
+            } else if (r.requerConfirmacao) {
+                var txt = (r.avisos || []).map(function (a) { return '• ' + a.msg; }).join('\n');
+                if (confirm('Atenção:\n' + txt + '\n\nGravar assim mesmo?')) { payload.confirmar = true; return pontoPost(payload, onOk, onFail); }
+            } else {
+                mostrarAlerta(r.msg || 'Erro de conexão.', 'danger', '#alerta', 5000);
+            }
             if (onFail) onFail();
         }
     });
@@ -6562,6 +6638,191 @@ function formatarData(iso) {
 
 function fmtMoeda(v) {
     return parseFloat(v || 0).toFixed(2).replace('.', ',');
+}
+
+/******************************************************************************************************/
+/* MÓDULO CLT — ESCALAS 5x2 (EC 141/2026) — escalaCLT.jsp                                             */
+/* Servlet: /ControllerEscalaCLT. Escala 6x1 é recusada no servidor (HTTP 400) e aqui na tela.        */
+/******************************************************************************************************/
+const ESC_DIAS = [[1, 'Seg'], [2, 'Ter'], [3, 'Qua'], [4, 'Qui'], [5, 'Sex'], [6, 'Sáb'], [7, 'Dom']];
+let escPend = {};      // ajustes pendentes da grade: { idPessoa: { 'aaaa-mm-dd': 'FOLGA'|'TRABALHO' } }
+let escSegunda = null; // segunda-feira (ISO) da semana exibida
+
+function escEsc(s) { return $('<div>').text(s == null ? '' : String(s)).html(); }
+
+/** Soma dias a uma data ISO (aaaa-mm-dd) sem depender de fuso. */
+function escAddDias(iso, n) {
+    const p = iso.split('-').map(Number);
+    const d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n));
+    return d.toISOString().slice(0, 10);
+}
+function escSegundaDe(iso) {
+    const p = iso.split('-').map(Number);
+    const dow = new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();   // 0=dom
+    return escAddDias(iso, -((dow + 6) % 7));
+}
+
+$(document).ready(function () {
+    if (!$('#gradeCorpo').length) return;
+    const hoje = new Date().toISOString().slice(0, 10);
+    $('#gradeSemana,#fixaInicio,#revInicio').val(hoje);
+    $('#revFim').val(escAddDias(escSegundaDe(hoje), 7 * 8 + 6));
+
+    ESC_DIAS.forEach(d => $('#fixaDias').append(
+        '<div class="form-check"><input class="form-check-input fixa-dia" type="checkbox" id="fd' + d[0] + '" value="' + d[0] + '">'
+        + '<label class="form-check-label" for="fd' + d[0] + '">' + d[1] + '</label></div>'));
+
+    $.getJSON(AGRO_CTX + '/ControllerEscalaCLT?acao=colaboradores', function (lista) {
+        lista.forEach(c => {
+            $('#fixaPessoa').append('<option value="' + c.idPessoa + '">' + escEsc(c.nome) + '</option>');
+            $('#revPessoas').append('<div class="form-check"><input class="form-check-input rev-pessoa" type="checkbox" id="rp' + c.idPessoa
+                + '" value="' + c.idPessoa + '"><label class="form-check-label" for="rp' + c.idPessoa + '">' + escEsc(c.nome) + '</label></div>');
+        });
+        if (!lista.length) $('#revPessoas').html('<span class="text-muted">Nenhum CLT ativo.</span>');
+    });
+
+    escCarregarTurmas();
+    escGrade();
+    escJornada();
+    escAlertas();
+
+    $('#gradeBuscar').on('click', escGrade);
+    $('#gradeTurma').on('change', escGrade);
+    $('#gradeAnterior').on('click', function () { $('#gradeSemana').val(escAddDias(escSegundaDe($('#gradeSemana').val() || hoje), -7)); escGrade(); });
+    $('#gradeProxima').on('click', function () { $('#gradeSemana').val(escAddDias(escSegundaDe($('#gradeSemana').val() || hoje), 7)); escGrade(); });
+    $('#gradeSalvar').on('click', escSalvarAjustes);
+    $('#fixaSalvar').on('click', escSalvarFixa);
+    $('#revGerar').on('click', escGerar);
+    $('#jvSalvar').on('click', escIncluirVigencia);
+    $('#abasEscala button[data-bs-target="#tabAlertas"]').on('shown.bs.tab', escAlertas);
+});
+
+/** POST em /ControllerEscalaCLT; mostra a mensagem do servidor (inclusive a recusa 400). */
+function escPost(payload, onOk) {
+    $.ajax({
+        url: AGRO_CTX + '/ControllerEscalaCLT', method: 'POST', contentType: 'application/json; charset=utf-8',
+        data: JSON.stringify(payload), dataType: 'json',
+        success: function (r) { mostrarAlerta(escEsc(r.msg), 'success', '#alerta', 7000); if (onOk) onOk(r); },
+        error: function (xhr) {
+            const r = xhr.responseJSON;
+            mostrarAlerta(escEsc(r && r.msg ? r.msg : 'Erro de conexão.'), 'danger', '#alerta', 9000);
+        }
+    });
+}
+
+function escCarregarTurmas() {
+    $.getJSON(AGRO_CTX + '/ControllerEscalaCLT?acao=turmas', function (l) {
+        const sel = $('#gradeTurma'), atual = sel.val();
+        sel.find('option:not(:first)').remove();
+        l.forEach(t => sel.append('<option value="' + escEsc(t) + '">' + escEsc(t) + '</option>'));
+        sel.val(atual || '');
+    });
+}
+
+/** Grade semanal por turma: T/F por dia e cobertura (quantos trabalham) por dia. */
+function escGrade() {
+    escPend = {}; $('#gradeSalvar').prop('disabled', true);
+    const sem = $('#gradeSemana').val() || new Date().toISOString().slice(0, 10);
+    $.getJSON(AGRO_CTX + '/ControllerEscalaCLT?acao=grade&semana=' + sem + '&turma=' + encodeURIComponent($('#gradeTurma').val() || ''), function (g) {
+        escSegunda = g.segunda;
+        let cab = '<tr><th class="text-start">Colaborador</th><th>Turma</th>';
+        for (let i = 0; i < 7; i++) {
+            const d = escAddDias(g.segunda, i);
+            cab += '<th>' + ESC_DIAS[i][1] + '<br><small>' + d.slice(8) + '/' + d.slice(5, 7) + '</small></th>';
+        }
+        $('#gradeCab').html(cab + '</tr>');
+        const corpo = $('#gradeCorpo').empty();
+        if (!g.linhas.length) { corpo.html('<tr><td colspan="9" class="text-muted">Nenhuma escala nesta semana.</td></tr>'); $('#gradeRodape').empty(); return; }
+        g.linhas.forEach(l => {
+            let tr = '<tr><td class="text-start">' + escEsc(l.nome) + ' <small class="text-muted">(' + escEsc(l.modo || '') + ')</small></td><td>' + escEsc(l.turma || '—') + '</td>';
+            l.dias.forEach((e, i) => {
+                const d = escAddDias(g.segunda, i);
+                if (e === '-') tr += '<td class="text-muted">—</td>';
+                else tr += '<td class="esc-cel ' + (e === 'F' ? 'table-warning' : 'table-success') + '" style="cursor:pointer" data-id="' + l.idPessoa
+                    + '" data-data="' + d + '" data-est="' + e + '">' + e + '</td>';
+            });
+            corpo.append(tr + '</tr>');
+        });
+        let rod = '<tr class="fw-semibold"><td class="text-start" colspan="2">Trabalham no dia</td>';
+        g.cobertura.forEach(q => rod += '<td class="' + (q === 0 ? 'table-danger' : '') + '">' + q + '</td>');
+        $('#gradeRodape').html(rod + '</tr>');
+        $('.esc-cel').on('click', function () {
+            const $c = $(this), id = $c.data('id'), data = $c.data('data'), est = $c.attr('data-est') === 'F' ? 'T' : 'F';
+            $c.attr('data-est', est).text(est).toggleClass('table-warning table-success');
+            escPend[id] = escPend[id] || {};
+            escPend[id][data] = est === 'F' ? 'FOLGA' : 'TRABALHO';
+            $('#gradeSalvar').prop('disabled', false);
+        });
+    }).fail(() => mostrarAlerta('Erro ao carregar a grade.', 'danger', '#alerta', 5000));
+}
+
+/** Envia os ajustes pendentes, um colaborador por vez (o servidor revalida 2 folgas/semana e os 5 dias seguidos). */
+function escSalvarAjustes() {
+    const ids = Object.keys(escPend);
+    if (!ids.length) return;
+    let i = 0;
+    (function proximo() {
+        if (i >= ids.length) { escGrade(); escAlertas(); return; }
+        const id = ids[i++];
+        $.ajax({
+            url: AGRO_CTX + '/ControllerEscalaCLT', method: 'POST', contentType: 'application/json; charset=utf-8',
+            data: JSON.stringify({ acao: 'salvarDias', idpessoa: parseInt(id), dias: escPend[id] }), dataType: 'json',
+            success: function (r) { mostrarAlerta(escEsc(r.msg), 'success', '#alerta', 5000); proximo(); },
+            error: function (xhr) {
+                mostrarAlerta(escEsc(xhr.responseJSON && xhr.responseJSON.msg ? xhr.responseJSON.msg : 'Erro ao salvar.'), 'danger', '#alerta', 9000);
+                escGrade();   // volta ao que está gravado
+            }
+        });
+    })();
+}
+
+function escSalvarFixa() {
+    const folgas = $('.fixa-dia:checked').map(function () { return parseInt(this.value); }).get();
+    if (!$('#fixaPessoa').val()) { mostrarAlerta('Selecione o colaborador.', 'warning', '#alerta', 4000); return; }
+    // regra de tela: o servidor também recusa (HTTP 400)
+    if (folgas.length === 1) { mostrarAlerta('Escala 6x1 não é aceita: marque 2 dias de folga por semana (5x2).', 'danger', '#alerta', 7000); return; }
+    if (folgas.length !== 2) { mostrarAlerta('Marque exatamente 2 dias de folga (regime 5x2).', 'warning', '#alerta', 5000); return; }
+    escPost({ acao: 'criarFixa', idpessoa: parseInt($('#fixaPessoa').val()), folgas: folgas, padrao: '5x2',
+        inicio: $('#fixaInicio').val(), turma: $('#fixaTurma').val() },
+        function () { escCarregarTurmas(); escGrade(); escAlertas(); });
+}
+
+function escGerar() {
+    const pessoas = $('.rev-pessoa:checked').map(function () { return parseInt(this.value); }).get();
+    if (pessoas.length < 2) { mostrarAlerta('Escolha ao menos 2 colaboradores para o revezamento.', 'warning', '#alerta', 5000); return; }
+    escPost({ acao: 'gerarRevezamento', pessoas: pessoas, turma: $('#revTurma').val(), inicio: $('#revInicio').val(),
+        fim: $('#revFim').val(), folgasPorSemana: 2, minPorDia: parseInt($('#revMin').val()) || 1 },
+        function () {
+            escCarregarTurmas();
+            $('#gradeSemana').val($('#revInicio').val()); $('#gradeTurma').val($('#revTurma').val());
+            $('#abasEscala button[data-bs-target="#tabGrade"]').tab('show');
+            escGrade(); escAlertas();
+        });
+}
+
+function escJornada() {
+    $.getJSON(AGRO_CTX + '/ControllerEscalaCLT?acao=parametros', function (l) {
+        const tb = $('#jornadaCorpo').empty();
+        l.forEach(p => tb.append('<tr><td>' + p.vigenciaInicio.split('-').reverse().join('/') + '</td><td>' + p.horasSemanais + ' h</td><td>' + p.divisorMensal
+            + '</td><td>' + p.maxDiasConsecutivos + '</td><td>' + p.domingoFolgaACadaSemanas + '</td><td>' + escEsc(p.descricao || '') + '</td></tr>'));
+    });
+}
+
+function escIncluirVigencia() {
+    escPost({ acao: 'incluirVigencia', vigenciaInicio: $('#jvInicio').val(), horasSemanais: parseFloat($('#jvHoras').val()),
+        divisorMensal: parseFloat($('#jvDivisor').val()), maxDiasConsecutivos: parseInt($('#jvMax').val()) || 5,
+        domingoFolgaACadaSemanas: parseInt($('#jvDom').val()) || 3, descricao: $('#jvDesc').val() },
+        function () { escJornada(); $('#jvInicio,#jvHoras,#jvDivisor,#jvDesc').val(''); });
+}
+
+function escAlertas() {
+    $.getJSON(AGRO_CTX + '/ControllerEscalaCLT?acao=alertas', function (l) {
+        const tb = $('#alertasCorpo').empty();
+        if (!l.length) tb.html('<tr><td colspan="2" class="text-muted">Nenhum alerta.</td></tr>');
+        l.forEach(a => tb.append('<tr><td>' + escEsc(a.nome) + '</td><td>' + (a.tipo === 'SEM_ESCALA'
+            ? '<span class="badge text-bg-secondary me-1">SEM ESCALA</span>' : '') + escEsc(a.msg) + '</td></tr>'));
+        $('#qtdAlertas').text(l.length).toggleClass('d-none', !l.length);
+    });
 }
 
 /******************************************************************************************************/

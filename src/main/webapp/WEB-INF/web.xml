@@ -53,6 +53,10 @@
         <servlet-class>Controller.ControllerCLT</servlet-class>
     </servlet>
     <servlet>
+        <servlet-name>ControllerEscalaCLT</servlet-name>
+        <servlet-class>Controller.ControllerEscalaCLT</servlet-class>
+    </servlet>
+    <servlet>
         <servlet-name>ControllerDiarista</servlet-name>
         <servlet-class>Controller.ControllerDiarista</servlet-class>
     </servlet>
@@ -143,6 +147,10 @@
     <servlet-mapping>
         <servlet-name>ControllerCLT</servlet-name>
         <url-pattern>/ControllerCLT</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>ControllerEscalaCLT</servlet-name>
+        <url-pattern>/ControllerEscalaCLT</url-pattern>
     </servlet-mapping>
     <servlet-mapping>
         <servlet-name>ControllerDiarista</servlet-name>

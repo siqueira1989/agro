@@ -86,7 +86,8 @@ public class FolhaCalculoService {
 
         // P1-9: divisor legal 30, não os dias úteis.
         BigDecimal valorDia  = ParametrosFolhaService.valorDiaFolha(salario);
-        BigDecimal valorHora = ParametrosFolhaService.valorHoraFolha(salario, jornada);
+        // EC 141/2026: divisor da hora pela vigência do período (último dia do mês).
+        BigDecimal valorHora = ParametrosFolhaService.valorHoraFolha(salario, jornada, mes.atEndOfMonth());
 
         BigDecimal descontoFaltas = valorDia.multiply(BigDecimal.valueOf(faltasInj))
                 .setScale(2, RoundingMode.HALF_UP);

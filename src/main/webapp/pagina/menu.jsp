@@ -87,6 +87,9 @@
                         <i class="fas fa-fingerprint me-1"></i>Ponto Eletrônico
                     </a>
                     <div class="dropdown-divider"></div>
+                    <a class="dropdown-item" href="<%=request.getContextPath()%>/view/admin/escalaCLT.jsp">
+                        <i class="fas fa-calendar-week me-1"></i>Escalas CLT
+                    </a>
                     <a class="dropdown-item fw-semibold text-success" href="<%=request.getContextPath()%>/view/admin/Colaboradores.jsp?tipo=CLT">
                         <i class="fas fa-id-badge me-1 text-success"></i> Perfis e Fechamento
                     </a>
