@@ -195,7 +195,7 @@
         </div>
         <div class="modal-footer">
             <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
-            <button class="btn btn-info text-white" id="btnSalvarEntrada"><i class="fas fa-save me-1"></i>Registrar Entrada</button>
+            <button class="btn btn-success" id="btnSalvarEntrada"><i class="fas fa-save me-1"></i>Registrar Entrada</button>
         </div>
     </div></div>
 </div>
@@ -231,7 +231,7 @@
         </div>
         <div class="modal-footer">
             <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
-            <button class="btn btn-warning" id="btnSalvarSaida"><i class="fas fa-save me-1"></i>Registrar Saída</button>
+            <button class="btn btn-success" id="btnSalvarSaida"><i class="fas fa-save me-1"></i>Registrar Saída</button>
         </div>
     </div></div>
 </div>

@@ -94,11 +94,11 @@
                 </form>
             </div>
             <div class="modal-footer border-0 pt-0 pb-3 pe-3">
-                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
                     <i class="fas fa-times me-1"></i>Cancelar
                 </button>
                 <button type="button" class="btn btn-success" onclick="salvarClassificacaoModalAtualizacaoAlimento()">
-                    <i class="fas fa-check me-1"></i>Salvar
+                    <i class="fas fa-save me-1"></i>Salvar
                 </button>
             </div>
         </div>

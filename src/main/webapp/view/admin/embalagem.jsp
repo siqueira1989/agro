@@ -146,7 +146,7 @@
         </div>
         <div class="modal-footer">
             <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
-            <button class="btn btn-info text-white" id="ebEntSalvar"><i class="fas fa-save me-1"></i>Registrar entrada</button>
+            <button class="btn btn-success" id="ebEntSalvar"><i class="fas fa-save me-1"></i>Registrar entrada</button>
         </div>
     </div></div>
 </div>

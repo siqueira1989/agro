@@ -396,3 +396,10 @@ table.dataTable tbody td {
         padding: .5rem .65rem;
     }
 }
+
+.btn-acao-ver { background: #eef2f7; color: #475569 !important; }
+.btn-acao-ver:hover {
+    background: #475569 !important; color: #fff !important;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px rgba(71,85,105,.35);
+}

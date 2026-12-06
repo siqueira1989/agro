@@ -168,7 +168,7 @@
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
-            <button type="submit" class="btn btn-primary"><i class="fas fa-check me-1"></i>Salvar</button>
+            <button type="submit" class="btn btn-success"><i class="fas fa-save me-1"></i>Salvar</button>
           </div>
         </form>
       </div>
@@ -235,7 +235,7 @@
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
-            <button type="submit" class="btn btn-info text-white"><i class="fas fa-check me-1"></i>Atualizar</button>
+            <button type="submit" class="btn btn-success"><i class="fas fa-save me-1"></i>Atualizar</button>
           </div>
         </form>
       </div>
@@ -257,7 +257,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
-        <button type="button" class="btn btn-danger" onclick="excluirDespesasCustos()">Excluir</button>
+        <button type="button" class="btn btn-danger" onclick="excluirDespesasCustos()"><i class="fas fa-trash-can me-1"></i>Excluir</button>
       </div>
     </div>
   </div>

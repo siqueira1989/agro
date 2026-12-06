@@ -33,7 +33,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
-        <button class="btn btn-warning" id="btnIrParaColheita">Continuar</button>
+        <button class="btn btn-success" id="btnIrParaColheita">Continuar</button>
       </div>
     </div></div>
   </div>

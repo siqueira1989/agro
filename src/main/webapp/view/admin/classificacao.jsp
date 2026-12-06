@@ -63,11 +63,11 @@
                             </div>
                         </div>
                         <div class="modal-footer">
-                            <button type="button" class="btn btn-primary me-2" onclick="salvarClassificacao()">
-                                <i class="fas fa-save"></i> Salvar
+                            <button type="button" class="btn btn-success me-2" onclick="salvarClassificacao()">
+                                <i class="fas fa-save me-1"></i> Salvar
                             </button>
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
-                                <i class="fas fa-times"></i> Cancelar
+                                <i class="fas fa-times me-1"></i> Cancelar
                             </button>
                         </div>
                     </form>
@@ -98,11 +98,11 @@
                             </div>
                         </div>
                         <div class="modal-footer">
-                            <button type="button" class="btn btn-primary me-2" onclick="atualizarClassificacao()">
-                                <i class="fas fa-sync-alt"></i> Atualizar
+                            <button type="button" class="btn btn-success me-2" onclick="atualizarClassificacao()">
+                                <i class="fas fa-save me-1"></i> Atualizar
                             </button>
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
-                                <i class="fas fa-times"></i> Cancelar
+                                <i class="fas fa-times me-1"></i> Cancelar
                             </button>
                         </div>
                     </form>
@@ -131,10 +131,10 @@
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-danger me-2" onclick="excluirClassificacao()">
-                            <i class="fas fa-trash"></i> Excluir
+                            <i class="fas fa-trash-can me-1"></i> Excluir
                         </button>
                         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
-                            <i class="fas fa-times"></i> Cancelar
+                            <i class="fas fa-times me-1"></i> Cancelar
                         </button>
                     </div>
                 </div>

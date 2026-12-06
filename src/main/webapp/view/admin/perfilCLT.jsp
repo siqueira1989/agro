@@ -425,7 +425,7 @@
             </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
-                <button class="btn btn-primary" id="btnSalvarSalario">
+                <button class="btn btn-success" id="btnSalvarSalario">
                     <i class="fas fa-save me-1"></i>Salvar
                 </button>
             </div>

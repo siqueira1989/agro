@@ -63,7 +63,7 @@
             </div>
             <small class="text-muted">T = trabalho · F = folga · clique numa célula para trocar o dia; troque sempre
                 <strong>duas</strong> folgas de uma vez (marque as células e use “Salvar ajustes”), pois cada semana precisa ficar com 2 folgas.</small>
-            <div class="mt-2"><button class="btn btn-warning btn-sm" id="gradeSalvar" disabled>
+            <div class="mt-2"><button class="btn btn-success btn-sm" id="gradeSalvar" disabled>
                 <i class="fas fa-save me-1"></i>Salvar ajustes</button></div>
         </div>
 
@@ -140,7 +140,7 @@
                         <div class="col-md-4"><label class="form-label">Domingo: folga a cada (semanas)</label><input type="number" id="jvDom" class="form-control" value="3" min="1"></div>
                         <div class="col-md-8"><label class="form-label">Descrição</label><input type="text" id="jvDesc" class="form-control" maxlength="200"></div>
                     </div>
-                    <button class="btn btn-success" id="jvSalvar"><i class="fas fa-plus me-1"></i>Incluir vigência</button>
+                    <button class="btn btn-success" id="jvSalvar"><i class="fas fa-save me-1"></i>Incluir vigência</button>
                 </div>
             </div>
             <div class="card shadow-sm mt-3" style="max-width:900px">

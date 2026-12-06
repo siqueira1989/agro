@@ -2746,8 +2746,8 @@ function renderTabelaPresenca(presencas) {
     }
     presencas.forEach(function (p) {
         tbody.append('<tr><td>' + formatDataBR(p.dataRegistro) + '</td>'
-            + '<td class="text-end"><button class="btn btn-outline-danger btn-sm py-0" title="Remover" '
-            + 'onclick="excluirPresenca(' + p.idPonto + ')"><i class="fas fa-trash"></i></button></td></tr>');
+            + '<td class="text-end"><button class="btn-acao btn-acao-excluir" title="Remover" '
+            + 'onclick="excluirPresenca(' + p.idPonto + ')"><i class="fas fa-trash-can"></i></button></td></tr>');
     });
 }
 
@@ -2769,8 +2769,8 @@ function renderTabelaValesDiarista(vales) {
             + '<td class="text-end fw-bold">' + formatBRL(v.valor) + '</td>'
             + '<td>' + status + '</td>'
             + '<td class="text-nowrap">' + btnDesc
-            + '<button class="btn btn-outline-danger btn-sm py-0" title="Excluir" '
-            + 'onclick="excluirValeDiarista(' + v.idVale + ')"><i class="fas fa-trash"></i></button></td></tr>');
+            + '<button class="btn-acao btn-acao-excluir" title="Excluir" '
+            + 'onclick="excluirValeDiarista(' + v.idVale + ')"><i class="fas fa-trash-can"></i></button></td></tr>');
     });
 }
 
@@ -2933,10 +2933,10 @@ function renderTabelaEmpreita(lancs) {
             + '<td>' + (l.descricao || '-') + '</td>'
             + '<td class="text-end fw-bold">' + formatBRL(l.valor) + '</td>'
             + '<td class="text-end text-nowrap">'
-            + '<button class="btn btn-outline-primary btn-sm py-0 me-1" title="Editar" '
-            + 'onclick="editarEmpreita(' + l.idLancamento + ')"><i class="fas fa-pen"></i></button>'
-            + '<button class="btn btn-outline-danger btn-sm py-0" title="Remover" '
-            + 'onclick="excluirEmpreita(' + l.idLancamento + ')"><i class="fas fa-trash"></i></button>'
+            + '<button class="btn-acao btn-acao-editar" title="Editar" '
+            + 'onclick="editarEmpreita(' + l.idLancamento + ')"><i class="fas fa-pen-to-square"></i></button>'
+            + '<button class="btn-acao btn-acao-excluir" title="Remover" '
+            + 'onclick="excluirEmpreita(' + l.idLancamento + ')"><i class="fas fa-trash-can"></i></button>'
             + '</td></tr>');
     });
 }
@@ -2959,8 +2959,8 @@ function renderTabelaValesEmpreita(vales) {
             + '<td class="text-end fw-bold">' + formatBRL(v.valor) + '</td>'
             + '<td>' + status + '</td>'
             + '<td class="text-nowrap">' + btnDesc
-            + '<button class="btn btn-outline-danger btn-sm py-0" title="Excluir" '
-            + 'onclick="excluirValeEmpreita(' + v.idVale + ')"><i class="fas fa-trash"></i></button></td></tr>');
+            + '<button class="btn-acao btn-acao-excluir" title="Excluir" '
+            + 'onclick="excluirValeEmpreita(' + v.idVale + ')"><i class="fas fa-trash-can"></i></button></td></tr>');
     });
 }
 
@@ -3219,10 +3219,10 @@ function renderTabelaCaixas(lancs) {
             + '<td class="text-end">' + formatBRL(l.precoUnitario) + '</td>'
             + '<td class="text-end fw-bold">' + formatBRL(l.subtotal) + '</td>'
             + '<td class="text-end text-nowrap">'
-            + '<button class="btn btn-outline-primary btn-sm py-0 me-1" title="Editar" '
-            + 'onclick="editarCaixa(' + l.idProducao + ')"><i class="fas fa-pen"></i></button>'
-            + '<button class="btn btn-outline-danger btn-sm py-0" title="Remover" '
-            + 'onclick="excluirCaixa(' + l.idProducao + ')"><i class="fas fa-trash"></i></button>'
+            + '<button class="btn-acao btn-acao-editar" title="Editar" '
+            + 'onclick="editarCaixa(' + l.idProducao + ')"><i class="fas fa-pen-to-square"></i></button>'
+            + '<button class="btn-acao btn-acao-excluir" title="Remover" '
+            + 'onclick="excluirCaixa(' + l.idProducao + ')"><i class="fas fa-trash-can"></i></button>'
             + '</td></tr>');
     });
 }
@@ -3309,8 +3309,8 @@ function renderTabelaValesProducao(vales) {
             + '<td class="text-end fw-bold">' + formatBRL(v.valor) + '</td>'
             + '<td>' + status + '</td>'
             + '<td class="text-nowrap">' + btnDesc
-            + '<button class="btn btn-outline-danger btn-sm py-0" title="Excluir" '
-            + 'onclick="excluirValeProducao(' + v.idVale + ')"><i class="fas fa-trash"></i></button></td></tr>');
+            + '<button class="btn-acao btn-acao-excluir" title="Excluir" '
+            + 'onclick="excluirValeProducao(' + v.idVale + ')"><i class="fas fa-trash-can"></i></button></td></tr>');
     });
 }
 
@@ -3450,8 +3450,8 @@ function carregarPagamentos() {
                 tbody.append('<tr><td>' + formatDataBR(p.dataPagamento) + '</td>'
                     + '<td class="text-end fw-bold">' + formatBRL(p.valor) + '</td>'
                     + '<td class="small">' + det + '</td>'
-                    + '<td><button class="btn btn-outline-danger btn-sm py-0" title="Excluir" '
-                    + 'onclick="excluirPagamento(' + p.idPagamento + ')"><i class="fas fa-trash"></i></button></td></tr>');
+                    + '<td><button class="btn-acao btn-acao-excluir" title="Excluir" '
+                    + 'onclick="excluirPagamento(' + p.idPagamento + ')"><i class="fas fa-trash-can"></i></button></td></tr>');
             });
         });
 }
@@ -3634,10 +3634,10 @@ function renderTabelaPonto(pontos) {
             ? '<span class="badge bg-dark"><i class="fas fa-moon me-1"></i>' + formatMin(p.minutosNoturnos) + '</span>'
             : '-';
         var acoes = '<div class="text-nowrap text-end">'
-            + '<button class="btn btn-outline-primary btn-sm py-0 me-1" title="Editar" '
-            + 'onclick="editarPontoCLT(' + p.idPonto + ')"><i class="fas fa-pen"></i></button>'
-            + '<button class="btn btn-outline-danger btn-sm py-0" title="Excluir" '
-            + 'onclick="excluirPontoCLT(' + p.idPonto + ')"><i class="fas fa-trash"></i></button>'
+            + '<button class="btn-acao btn-acao-editar" title="Editar" '
+            + 'onclick="editarPontoCLT(' + p.idPonto + ')"><i class="fas fa-pen-to-square"></i></button>'
+            + '<button class="btn-acao btn-acao-excluir" title="Excluir" '
+            + 'onclick="excluirPontoCLT(' + p.idPonto + ')"><i class="fas fa-trash-can"></i></button>'
             + '</div>';
         tbody.append('<tr>'
             + '<td>' + formatDataBR(p.dataRegistro) + '</td>'
@@ -3667,8 +3667,8 @@ function renderTabelaFaltas(faltas) {
             + '<td>' + formatDataBR(f.dataFalta) + '</td>'
             + '<td>' + tipo + '</td>'
             + '<td>' + (f.motivo || '-') + '</td>'
-            + '<td><button class="btn btn-outline-danger btn-sm py-0" '
-            + 'onclick="excluirFaltaCLT(' + f.idFalta + ')"><i class="fas fa-trash"></i></button></td>'
+            + '<td><button class="btn-acao btn-acao-excluir" title="Excluir" '
+            + 'onclick="excluirFaltaCLT(' + f.idFalta + ')"><i class="fas fa-trash-can"></i></button></td>'
             + '</tr>');
     });
 }
@@ -3695,8 +3695,8 @@ function renderTabelaVales(vales) {
             + '<td class="text-end fw-bold">' + formatBRL(v.valor) + '</td>'
             + '<td>' + status + '</td>'
             + '<td class="text-nowrap">' + btnDesc
-            + '<button class="btn btn-outline-danger btn-sm py-0" '
-            + 'onclick="excluirValeCLT(' + v.idVale + ')"><i class="fas fa-trash"></i></button></td>'
+            + '<button class="btn-acao btn-acao-excluir" title="Excluir" '
+            + 'onclick="excluirValeCLT(' + v.idVale + ')"><i class="fas fa-trash-can"></i></button></td>'
             + '</tr>');
     });
 }
@@ -4885,9 +4885,9 @@ function dcCarregarLista() {
             if (d.status === 'CONCLUIDA') { concl++; custo += Number(d.custoTotal || 0); }
             else if (d.status === 'PLANEJADA' || d.status === 'EM_ANDAMENTO') pend++;
             if (d.status === 'PLANEJADA') planejadas.push(d);
-            var acoes = '<button class="btn btn-sm btn-outline-dark" title="Ver" onclick="dcVerDetalhe(' + d.idDiario + ')"><i class="fas fa-eye"></i></button>';
+            var acoes = '<button class="btn-acao btn-acao-ver" title="Ver" onclick="dcVerDetalhe(' + d.idDiario + ')"><i class="fas fa-eye"></i></button>';
             if (d.status === 'PLANEJADA') acoes += ' <button class="btn btn-sm btn-outline-success" title="Iniciar execução" onclick="dcIniciarExecucao(' + d.idDiario + ')"><i class="fas fa-play"></i></button>';
-            else if (d.status !== 'CONCLUIDA') acoes += ' <button class="btn btn-sm btn-outline-primary" title="Editar" onclick="dcEditar(' + d.idDiario + ')"><i class="fas fa-pen-to-square"></i></button>';
+            else if (d.status !== 'CONCLUIDA') acoes += ' <button class="btn-acao btn-acao-editar" title="Editar" onclick="dcEditar(' + d.idDiario + ')"><i class="fas fa-pen-to-square"></i></button>';
             $b.append('<tr><td>' + (d.numeroDiario || '') + '</td><td>' + formatarData(d.data) + '</td><td>' + (d.quadraNome || '—') +
                 '</td><td>' + (d.culturaNome || '—') + '</td><td>' + (d.tipoAtividadeNome || '—') + '</td><td>' + dcBadgeStatus(d.status) +
                 '</td><td class="text-end">' + dcMoney(d.custoTotal) + '</td><td class="text-end">' + acoes + '</td></tr>');
@@ -7851,11 +7851,11 @@ function ebListar() {
                 '<td class="text-end text-nowrap">' + ebMoeda(e.precoEmbalador) + '/cx</td>' +
                 '<td>' + (e.ativo ? '<span class="badge bg-success">Ativa</span>' : '<span class="badge bg-secondary">Desativada</span>') + '</td>' +
                 '<td class="text-end text-nowrap">' +
-                '<button class="btn btn-sm btn-outline-primary" onclick="ebEditar(' + id + ')" title="Editar"><i class="fas fa-pen"></i></button> ' +
-                '<button class="btn btn-sm btn-outline-info" onclick="ebAbrirEntrada(' + id + ')" title="Entrada (compra)"' + (temEstoque && e.ativo ? '' : ' disabled') + '><i class="fas fa-arrow-down"></i></button> ' +
-                '<button class="btn btn-sm btn-outline-dark" onclick="ebAbrirMovimentos(' + id + ')" title="Movimentos"' + (temEstoque ? '' : ' disabled') + '><i class="fas fa-clock-rotate-left"></i></button> ' +
-                '<button class="btn btn-sm ' + (e.ativo ? 'btn-outline-secondary' : 'btn-outline-success') + '" onclick="ebAtivar(' + id + ',' + (!e.ativo) + ')">' +
-                (e.ativo ? 'Desativar' : 'Ativar') + '</button></td></tr>');
+                '<button class="btn-acao btn-acao-editar" onclick="ebEditar(' + id + ')" title="Editar"><i class="fas fa-pen-to-square"></i></button> ' +
+                '<button class="btn-acao btn-acao-financeiro" onclick="ebAbrirEntrada(' + id + ')" title="Entrada (compra)"' + (temEstoque && e.ativo ? '' : ' disabled') + '><i class="fas fa-arrow-down"></i></button> ' +
+                '<button class="btn-acao btn-acao-ver" onclick="ebAbrirMovimentos(' + id + ')" title="Movimentos"' + (temEstoque ? '' : ' disabled') + '><i class="fas fa-clock-rotate-left"></i></button> ' +
+                '<button class="btn-acao ' + (e.ativo ? 'btn-acao-desativar' : 'btn-acao-ativar') + '" onclick="ebAtivar(' + id + ',' + (!e.ativo) + ')" title="' + (e.ativo ? 'Desativar' : 'Ativar') + '">' +
+                '<i class="fas ' + (e.ativo ? 'fa-ban' : 'fa-circle-check') + '"></i></button></td></tr>');
         });
     }).fail(function (xhr) { ebAlerta('#alerta', ebEsc(ebMsg(xhr, 'Erro ao carregar embalagens.'))); });
 }
@@ -8050,13 +8050,13 @@ function rmCarregarLista() {
             var id = Number(r.idRomaneio), editavel = r.status === 'ABERTO' || r.status === 'PENDENTE';
             var urlCad = AGRO_CTX + '/view/admin/cadastroRomaneio.jsp?id=' + id;
             var acoes = editavel
-                ? '<a class="btn btn-sm btn-outline-primary ms-1" title="Editar" href="' + urlCad + '"><i class="fas fa-pen"></i></a>'
-                : '<a class="btn btn-sm btn-outline-secondary ms-1" title="Ver" href="' + urlCad + '"><i class="fas fa-eye"></i></a>';
+                ? '<a class="btn-acao btn-acao-editar" title="Editar" href="' + urlCad + '"><i class="fas fa-pen-to-square"></i></a>'
+                : '<a class="btn-acao btn-acao-ver" title="Ver" href="' + urlCad + '"><i class="fas fa-eye"></i></a>';
             if (r.status !== 'ABERTO' && r.status !== 'CANCELADO')
-                acoes += '<button class="btn btn-sm btn-outline-success ms-1" title="Pagamentos" onclick="rmHistorico(' + id + ')"><i class="fas fa-receipt"></i></button>';
+                acoes += '<button class="btn-acao btn-acao-financeiro" title="Pagamentos" onclick="rmHistorico(' + id + ')"><i class="fas fa-receipt"></i></button>';
             if (r.status !== 'CANCELADO') acoes += rmBotoesDocumento(id);
             if (editavel && Number(r.valorPago || 0) === 0)
-                acoes += '<button class="btn btn-sm btn-outline-danger ms-1" title="Cancelar" onclick="rmCancelar(' + id + ')"><i class="fas fa-ban"></i></button>';
+                acoes += '<button class="btn-acao btn-acao-excluir" title="Cancelar" onclick="rmCancelar(' + id + ')"><i class="fas fa-trash-can"></i></button>';
             $b.append('<tr><td class="fw-semibold">' + rmEsc(r.numero) + '</td><td>' + formatarData(r.dataEmissao) + '</td>' +
                 '<td>' + rmEsc(r.nomeParceiro || '—') + '</td>' +
                 '<td>' + rmEsc(r.siglaArea || r.nomeArea || '—') + ' / ' + rmEsc(r.nomeQuadra || '—') + '</td>' +
@@ -8072,9 +8072,9 @@ function rmCarregarLista() {
 
 /** Documento do romaneio (modelo do usuário): Visualizar (página de impressão, nova aba) e Baixar PDF. */
 function rmBotoesDocumento(id) {
-    return '<a class="btn btn-sm btn-outline-dark ms-1" title="Visualizar documento" target="_blank" rel="noopener" href="' +
+    return '<a class="btn-acao btn-acao-ver" title="Visualizar documento" target="_blank" rel="noopener" href="' +
         AGRO_CTX + '/view/admin/romaneioDocumento.jsp?id=' + Number(id) + '"><i class="fas fa-file-lines"></i></a>' +
-        '<a class="btn btn-sm btn-outline-secondary ms-1" title="Baixar PDF" href="' + AGRO_CTX + '/ControllerRomaneio?pdf=' + Number(id) +
+        '<a class="btn-acao btn-acao-ver" title="Baixar PDF" href="' + AGRO_CTX + '/ControllerRomaneio?pdf=' + Number(id) +
         '"><i class="fas fa-file-pdf"></i></a>';
 }
 
