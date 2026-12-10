@@ -93,6 +93,21 @@ public class ParceiroDAO {
         }
     }
 
+    /**
+     * E2E 2026-12-09 (bug 13): o CNPJ já pertence a <b>outro</b> parceiro? Usado no update,
+     * para o próprio registro não contar como duplicado. Mesma busca de {@link #existeCNPJ}.
+     */
+    public boolean existeCNPJEmOutroParceiro(String cnpj, int idIgnorar) throws SQLException {
+        try (Connection conexao = new PostgresConnection().getConnection();
+             PreparedStatement stmt = prepararBuscaCnpj(conexao, "SELECT idpessoa FROM parceiro", cnpj, "");
+             ResultSet rs = stmt.executeQuery()) {
+            while (rs.next()) {
+                if (rs.getInt(1) != idIgnorar) return true;
+            }
+            return false;
+        }
+    }
+
     /*Contagenm do total ativos*/
     public int contarPorSituacao(boolean ativo) throws SQLException {
         String sql = "SELECT COUNT(*) FROM parceiro WHERE situacaopessoa = ?";

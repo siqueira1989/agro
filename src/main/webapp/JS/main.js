@@ -371,20 +371,25 @@ function CarregarClassificacao() {
         "ajax": {
             "url": AGRO_CTX + "/ClassificacaoServlet",
             "method": "GET",
-            "dataSrc": ""
+            "dataSrc": function (json) {
+                if (!Array.isArray(json)) return [];
+                _clCache = {};
+                json.forEach(function (c) { _clCache[c.idclassificacao] = c; });
+                return json;
+            }
         },
         "columns": [
-            {"data": "idclassificacao"},
-            {"data": "classificacao"},
+            {"data": "idclassificacao", "render": $.fn.dataTable.render.text()},
+            {"data": "classificacao", "render": $.fn.dataTable.render.text()},   // E2E bug 2: texto do banco escapado
             {
                 "data": null,
                 "title": "Ações",
 
                 "render": function (data, type, row) {
-                    return '<button class="btn-acao btn-acao-editar" title="Editar" onclick="abrirModalAtualizacaoClassificacao('
-                            + row.idclassificacao + ', \''
-                            + row.classificacao + '\')"><i class="fas fa-pen-to-square"></i></button> '
-                            + '<button class="btn-acao btn-acao-excluir" title="Excluir" onclick="abrirModalExclusaoClassificacao(' + row.idclassificacao + ', \'' + row.classificacao + '\')"><i class="fas fa-trash-can"></i></button>';
+                    // Só o id vai para o onclick; o nome sai do cache (aspas/HTML do banco não quebram nem injetam).
+                    const id = parseInt(row.idclassificacao, 10);
+                    return '<button class="btn-acao btn-acao-editar" title="Editar" onclick="abrirModalAtualizacaoClassificacaoPorId(' + id + ')"><i class="fas fa-pen-to-square"></i></button> '
+                            + '<button class="btn-acao btn-acao-excluir" title="Excluir" onclick="abrirModalExclusaoClassificacaoPorId(' + id + ')"><i class="fas fa-trash-can"></i></button>';
                 }
             }
         ],
@@ -392,6 +397,19 @@ function CarregarClassificacao() {
             "url": DT_IDIOMA_URL
         }
     });
+}
+
+/** Linhas da última carga da tabela, por idclassificacao (os botões passam só o id). Usado em: classificacao.jsp */
+let _clCache = {};
+
+/** Editar/excluir a partir do cache da tabela. Usado em: classificacao.jsp */
+function abrirModalAtualizacaoClassificacaoPorId(id) {
+    const c = _clCache[id];
+    if (c) abrirModalAtualizacaoClassificacao(c.idclassificacao, c.classificacao);
+}
+function abrirModalExclusaoClassificacaoPorId(id) {
+    const c = _clCache[id];
+    if (c) abrirModalExclusaoClassificacao(c.idclassificacao, c.classificacao);
 }
 
 /** Abre o modal de edição preenchendo id e nome da classificação. Usado em: classificacao.jsp */
@@ -664,8 +682,8 @@ function CarregarDadosDespesasCustos() {
         },
         "columns": [
             {"data": "iddespesascusto"},
-            {"data": "despesascusto"},
-            {"data": "unidadedespesascustos"},
+            {"data": "despesascusto", "render": $.fn.dataTable.render.text()},   // E2E bug 2: texto do banco escapado
+            {"data": "unidadedespesascustos", "render": $.fn.dataTable.render.text()},
             {
                 "data": "valordespesascustos",
                 "render": function (data, type, row) {
@@ -678,7 +696,7 @@ function CarregarDadosDespesasCustos() {
                     return 'R$ ' + num + (row.formaCalculo === 'POR_CAIXA' ? ' /cx' : '');
                 }
             },
-            {"data": "tipodespesascustos"},
+            {"data": "tipodespesascustos", "render": $.fn.dataTable.render.text()},
             {
                 "data": "classificacao",
                 "render": function (data, type, row) {
@@ -956,7 +974,7 @@ function CarregarClassificacaoModal() {
             select.empty();
             select.append('<option disabled value="">Selecione uma ou mais classificações...</option>');
             classificacoes.forEach(function (item) {
-                select.append('<option value="' + item.idclassificacao + '">' + item.classificacao + '</option>');
+                select.append($('<option>').val(item.idclassificacao).text(item.classificacao));
             });
         },
         error: function () {
@@ -985,7 +1003,7 @@ function CarregarClassificacaoModalAtualizar(idproduto) {
 
             classificacoes.forEach(function (item) {
                 const c = item.classificacao || item;
-                select.append('<option value="' + c.idclassificacao + '">' + c.classificacao + '</option>');
+                select.append($('<option>').val(c.idclassificacao).text(c.classificacao));
             });
         },
         error: function (xhr) {
@@ -1040,7 +1058,7 @@ function CarregarAlimento() {
         },
         "columns": [
             {"data": "idproduto"},
-            {"data": "nomeproduto"},
+            {"data": "nomeproduto", "render": $.fn.dataTable.render.text()},   // E2E bug 2: texto do banco escapado
             {
                 "data": "situacaoproduto",
 
@@ -1051,8 +1069,8 @@ function CarregarAlimento() {
                 }
 
             },
-            {"data": "tipoproduto"},
-            {"data": "variedadealimento"},
+            {"data": "tipoproduto", "render": $.fn.dataTable.render.text()},
+            {"data": "variedadealimento", "render": $.fn.dataTable.render.text()},
             {
                 "data": null,
                 "title": "Ações",
@@ -1099,7 +1117,7 @@ function CarregarClassificacaoAtualizarAlimento(idproduto) {
                     })),
                 columns: [
                     {data: "idclassificacao"},
-                    {data: "classificacao"},
+                    {data: "classificacao", render: $.fn.dataTable.render.text()},
                     {data: "idproduto", visible: false}
                 ],
                 language: {
@@ -1195,7 +1213,7 @@ function CarregarParceiros() {
         },
         "columns": [
             {"data": "idPessoa"},
-            {"data": "nomePessoa"},
+            {"data": "nomePessoa", "render": $.fn.dataTable.render.text()},   // E2E bug 2: texto do banco escapado
             {
                 "data": "tipoParceiro",
                 "render": function (data) { return badgeTipoParceiro(data); }
@@ -1223,7 +1241,7 @@ function CarregarParceiros() {
     const icone = estaAtivo ? "fa-ban" : "fa-circle-check";
 
     return `<button class="btn-acao btn-acao-editar" title="Editar"
-        onclick="abrirModalEditarParceiro(${row.idPessoa})">
+        onclick="abrirModalEditarParceiro(${Number(row.idPessoa)})">
         <i class="fas fa-pen-to-square"></i>
     </button>
     <button class="btn-acao ${classeToggle}" title="${textoBotao}"
@@ -1288,7 +1306,7 @@ $(document).on("click", "#btnConfirmarDesativar", function () {
         return;
 
     $.ajax({
-        url: `/ControllerParceiro`,
+        url: AGRO_CTX + "/ControllerParceiro",   // E2E bug 4: faltava o contexto (404 sob /agro)
         method: "POST",
         contentType: "application/json",
         data: JSON.stringify({
@@ -5916,17 +5934,22 @@ function mqToggleBlocos() {
         $('#mqAjudaHora').text('Se preencher os componentes, o Custo/Hora é a soma deles (combustível + manutenção + depreciação). A mão de obra do operador é lançada à parte, via funcionário.');
     }
 }
+/** Escapa texto vindo do banco antes de virar célula HTML (E2E bug 2). Usado em: maquina.jsp */
+function mqEsc(v) {
+    return $('<div>').text(v == null ? '' : String(v)).html();
+}
 function mqCarregar() {
     var t = $('#tabelaMaquinas').DataTable();
     $.get(AGRO_CTX + '/ControllerMaquina', function (lista) {
         t.clear();  // limpa só quando os dados chegam (sem flash de tabela vazia)
         lista.forEach(function (m) {
-            t.row.add([m.nome, m.tipo, m.marca || '—', m.identificacao || '—',
+            var idM = Number(m.idMaquina);
+            t.row.add([mqEsc(m.nome), mqEsc(m.tipo), mqEsc(m.marca || '—'), mqEsc(m.identificacao || '—'),
                 'R$ ' + Number(m.custoHora || 0).toLocaleString('pt-BR', {minimumFractionDigits:2}),
                 'R$ ' + Number(m.custoKm || 0).toLocaleString('pt-BR', {minimumFractionDigits:2}),
                 m.situacao ? '<span class="badge bg-success">Ativo</span>' : '<span class="badge bg-secondary">Inativo</span>',
-                '<button class="btn-acao btn-acao-editar" title="Editar" onclick="mqEditar(' + m.idMaquina + ')"><i class="fas fa-pen-to-square"></i></button> ' +
-                '<button class="btn-acao ' + (m.situacao ? 'btn-acao-desativar' : 'btn-acao-ativar') + '" title="' + (m.situacao ? 'Desativar' : 'Ativar') + '" onclick="mqToggle(' + m.idMaquina + ',' + m.situacao + ')"><i class="fas ' + (m.situacao ? 'fa-ban' : 'fa-circle-check') + '"></i></button>'
+                '<button class="btn-acao btn-acao-editar" title="Editar" onclick="mqEditar(' + idM + ')"><i class="fas fa-pen-to-square"></i></button> ' +
+                '<button class="btn-acao ' + (m.situacao ? 'btn-acao-desativar' : 'btn-acao-ativar') + '" title="' + (m.situacao ? 'Desativar' : 'Ativar') + '" onclick="mqToggle(' + idM + ',' + (m.situacao === true) + ')"><i class="fas ' + (m.situacao ? 'fa-ban' : 'fa-circle-check') + '"></i></button>'
             ]).draw(false);
         });
     });
@@ -6098,7 +6121,12 @@ function sfSalvar() {
 $(document).ready(function () {
     if (!$('#resumoSafra').length) return;
     var id = new URLSearchParams(window.location.search).get('id');
-    $.getJSON(AGRO_CTX + '/ControllerSafra?resumo=' + id, function (r) {
+    // Bug 25 (E2E 09/12): sem id na URL chamava ?resumo=null (500 no servidor). Só chama com id numérico.
+    if (!id || !/^\d+$/.test(id)) {
+        $('#rsNome').text('Safra não informada. Abra o resumo pelo botão da lista de safras.');
+        return;
+    }
+    $.getJSON(AGRO_CTX + '/ControllerSafra?resumo=' + encodeURIComponent(id), function (r) {
         if (!r || !r.safra) return;
         var s = r.safra;
         $('#rsNome').text(s.nome || ''); $('#rsStatus').html(sfBadge(s.status));
@@ -6888,7 +6916,7 @@ function CarregarInsumos() {
     $('#tabelaInsumos').DataTable({
         "ajax": { "url": url, "method": "GET", "dataSrc": function (json) { insumosCache = json; return json; } },
         "columns": [
-            { "data": "nome" },
+            { "data": "nome", "render": $.fn.dataTable.render.text() },   // E2E bug 2: texto do banco escapado
             { "data": "categoria", "render": badgeCategoriaInsumo },
             {
                 "data": null, "className": "text-end",
@@ -6911,7 +6939,7 @@ function CarregarInsumos() {
                 "data": null, "className": "text-end", "orderable": false,
                 "render": function (row) {
                     return `<button class="btn-acao btn-acao-editar" title="Editar" onclick="abrirModalEditarInsumo(${row.idInsumo})"><i class="fas fa-pen-to-square"></i></button>
-                        <button class="btn-acao" title="Movimentações" onclick="verMovimentos(${row.idInsumo}, '${(row.nome||'').replace(/'/g,"\\'")}')"><i class="fas fa-clock-rotate-left"></i></button>
+                        <button class="btn-acao" title="Movimentações" onclick="verMovimentosPorId(${Number(row.idInsumo)})"><i class="fas fa-clock-rotate-left"></i></button>
                         <button class="btn-acao ${row.situacao ? 'btn-acao-desativar' : 'btn-acao-ativar'}" title="${row.situacao ? 'Desativar' : 'Ativar'}" onclick="toggleInsumo(${row.idInsumo}, ${row.situacao})"><i class="fas ${row.situacao ? 'fa-ban' : 'fa-circle-check'}"></i></button>`;
                 }
             }
@@ -6968,7 +6996,7 @@ function carregarFornecedoresInsumo(selectId, incluirVazio, cb) {
         lista = lista || [];
         const $s = $("#" + selectId).empty();
         if (incluirVazio) $s.append('<option value="">— nenhum —</option>');
-        lista.forEach(function (f) { $s.append(`<option value="${f.idPessoa}">${f.nome}</option>`); });
+        lista.forEach(function (f) { $s.append($('<option>').val(f.idPessoa).text(f.nome)); });
         if (cb) cb(lista);
     });
 }
@@ -7065,7 +7093,7 @@ function toggleInsumo(id, situacaoAtual) {
 function preencherSelectInsumos(selectId) {
     const $s = $("#" + selectId).empty();
     insumosCache.filter(i => i.situacao).forEach(function (i) {
-        $s.append(`<option value="${i.idInsumo}" data-disp="${i.quantidadeDisponivel}" data-un="${i.unidade}" data-embalagem="${i.pesoEmbalagem || ''}">${i.nome} (${i.unidade})</option>`);
+        $s.append(`<option value="${i.idInsumo}" data-disp="${i.quantidadeDisponivel}" data-un="${i.unidade}" data-embalagem="${i.pesoEmbalagem || ''}">${insEsc(i.nome)} (${insEsc(i.unidade)})</option>`);
     });
 }
 
@@ -7110,7 +7138,7 @@ function abrirEntrada() {
         $("#alertaEntrada").addClass("d-none").text("");
         preencherSelectInsumos("entInsumo");
         var $s = $("#entFornecedor").empty();
-        forns.forEach(function (f) { $s.append('<option value="' + f.idPessoa + '">' + f.nome + '</option>'); });
+        forns.forEach(function (f) { $s.append($('<option>').val(f.idPessoa).text(f.nome)); });
         $("#entQtd").val(""); $("#entPreco").val(""); $("#entObs").val("");
         $("#entData").val(new Date().toISOString().slice(0, 10));
         atualizarBlocoSacosEntrada();
@@ -7188,6 +7216,17 @@ function salvarSaida() {
     });
 }
 
+/** Escapa texto vindo do banco antes de montar HTML (E2E bug 2). Usado em: estoque.jsp */
+function insEsc(v) {
+    return $('<div>').text(v == null ? '' : String(v)).html();
+}
+
+/** Movimentações a partir do cache da tabela (o onclick leva só o id). Usado em: estoque.jsp */
+function verMovimentosPorId(id) {
+    const ins = (insumosCache || []).find(function (i) { return Number(i.idInsumo) === Number(id); });
+    verMovimentos(id, ins ? ins.nome : '');
+}
+
 function verMovimentos(id, nome) {
     $("#movInsumoNome").text(nome || "");
     const $b = $("#bodyMovimentos").html('<tr><td colspan="7" class="text-center text-muted py-3">Carregando...</td></tr>');
@@ -7203,9 +7242,9 @@ function verMovimentos(id, nome) {
                 <td>${badge}</td>
                 <td class="text-end">${fmtQtd(m.quantidade)}</td>
                 <td class="text-end">${m.precoUnitario != null ? "R$ " + formatBRLnum(m.precoUnitario) : "—"}</td>
-                <td>${m.parceiroNome || "—"}</td>
+                <td>${insEsc(m.parceiroNome || "—")}</td>
                 <td class="text-end">${fmtQtd(m.saldoApos)}</td>
-                <td>${m.observacao || ""}</td>
+                <td>${insEsc(m.observacao || "")}</td>
             </tr>`);
         });
     });

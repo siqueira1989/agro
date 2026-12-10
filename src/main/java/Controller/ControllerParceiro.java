@@ -147,8 +147,18 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
             }
         }
 
-        JsonObject jsonObject = gson.fromJson(json.toString(), JsonObject.class);
-        String acao = jsonObject.get("acao").getAsString();
+        // E2E bug 23: JSON malformado/sem "acao" devolve 400 {ok:false,msg}, não a pilha do Tomcat.
+        JsonObject jsonObject;
+        try {
+            jsonObject = gson.fromJson(json.toString(), JsonObject.class);
+        } catch (com.google.gson.JsonParseException e) {
+            jsonObject = null;
+        }
+        String acao = jsonObject == null ? null : str(jsonObject, "acao");
+        if (acao == null) {
+            writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "Requisição inválida (JSON malformado ou sem ação).", "page");
+            return;
+        }
         switch (acao.toLowerCase()) {
             case "verificarcnpj":
                 handleVerificarCnpj(jsonObject, response);
@@ -209,34 +219,113 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
    }
 
    /* ----------------------------- CREATE ----------------------------- */
+   /* ===================== Validação (E2E 2026-12-09, bug 13) ===================== */
+
+   /** Texto do JSON (null se ausente, JSON null ou não primitivo). Não lança exceção. */
+   private static String str(JsonObject o, String chave) {
+       if (o == null || !o.has(chave) || o.get(chave).isJsonNull() || !o.get(chave).isJsonPrimitive()) return null;
+       return o.get(chave).getAsString();
+   }
+
+   /** Texto aparado; ausente vira "" (as colunas antigas são gravadas como string vazia). */
+   private static String strOuVazio(JsonObject o, String chave) {
+       String v = str(o, chave);
+       return v == null ? "" : v.trim();
+   }
+
+   private static final java.util.regex.Pattern EMAIL =
+           java.util.regex.Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$");
+
+   /**
+    * CNPJ válido: 14 posições, 12 alfanuméricas + 2 dígitos verificadores (formato numérico
+    * tradicional e o alfanumérico da RFB a partir de 2026). Valor de cada caractere = código ASCII − 48.
+    */
+   static boolean cnpjValido(String cnpj) {
+       String n = Security.BlindIndex.normalizeCnpj(cnpj);
+       if (n == null || !n.matches("[0-9A-Z]{12}[0-9]{2}")) return false;
+       if (n.chars().distinct().count() == 1) return false;            // 00000000000000, 11111111111111...
+       int[] p1 = {5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2};
+       int[] p2 = {6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2};
+       int s = 0;
+       for (int i = 0; i < 12; i++) s += (n.charAt(i) - '0') * p1[i];
+       int d1 = s % 11 < 2 ? 0 : 11 - s % 11;
+       s = 0;
+       for (int i = 0; i < 13; i++) s += (n.charAt(i) - '0') * p2[i];
+       int d2 = s % 11 < 2 ? 0 : 11 - s % 11;
+       return n.charAt(12) - '0' == d1 && n.charAt(13) - '0' == d2;
+   }
+
+   /**
+    * Número do endereço: vazio, "S/N" ou "SN" ⇒ 0 (sem número; a coluna é inteira).
+    * Outro texto não numérico ⇒ IllegalArgumentException (vira 400).
+    */
+   static int lerNumero(JsonObject o) {
+       String v = strOuVazio(o, "numero");
+       String sem = v.replaceAll("[\\s/.]", "").toUpperCase(java.util.Locale.ROOT);
+       if (sem.isEmpty() || "SN".equals(sem)) return 0;
+       try {
+           int n = Integer.parseInt(v.replaceAll("\\s", ""));
+           if (n < 0) throw new NumberFormatException();
+           return n;
+       } catch (NumberFormatException e) {
+           throw new IllegalArgumentException("Número do endereço inválido: use só dígitos ou \"S/N\".");
+       }
+   }
+
+   /** Valida os campos comuns de create/update; devolve a mensagem do erro ou null se ok. */
+   private static String validarCampos(JsonObject o) {
+       if (strOuVazio(o, "nome").isEmpty()) return "Informe o nome do parceiro.";
+       if (strOuVazio(o, "nome").length() > 100) return "Nome muito longo (máx. 100 caracteres).";
+       String cnpj = strOuVazio(o, "cnpj");
+       if (cnpj.isEmpty()) return "Informe o CNPJ.";
+       if (!cnpjValido(cnpj)) return "CNPJ inválido (confira os dígitos verificadores).";
+       String email = strOuVazio(o, "email");
+       if (!email.isEmpty() && !EMAIL.matcher(email).matches()) return "E-mail inválido.";
+       return null;
+   }
+
+   /** Monta o bean a partir do JSON já validado. */
+   private Parceiro montarParceiro(JsonObject o, int id, boolean situacao) {
+       Parceiro parceiro = new Parceiro(
+           id,
+           strOuVazio(o, "nome"),
+           str(o, "usuario"),
+           str(o, "senha"),
+           strOuVazio(o, "nivel"),
+           situacao,
+           strOuVazio(o, "email"),
+           strOuVazio(o, "telefone"),
+           strOuVazio(o, "cep"),
+           lerNumero(o),
+           strOuVazio(o, "complemento"),
+           strOuVazio(o, "cnpj"),
+           strOuVazio(o, "razaosocial"),
+           strOuVazio(o, "inscricaoestadual"),
+           str(o, "site")
+       );
+       parceiro.setTipoParceiro(lerTipo(o));
+       lerEndereco(o, parceiro);
+       return parceiro;
+   }
+
+   /* ----------------------------- CREATE ----------------------------- */
    private void handleCreate(JsonObject jsonObject, HttpServletResponse response) throws IOException {
     try {
-         String cnpj=  jsonObject.get("cnpj").getAsString();
-         
+         String erro = validarCampos(jsonObject);
+         if (erro != null) {
+             writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, erro, "#alerta");
+             return;
+         }
+         String cnpj = strOuVazio(jsonObject, "cnpj");
+
          // Verificação  existencia de  cnpj
              if (parceiroDao.existeCNPJ(cnpj)) {
                 writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
                         "CNPJ já cadastrado.", "#alerta");
                 return;
             }
-         
-        Parceiro parceiro = new Parceiro(
-            0,
-            jsonObject.get("nome").getAsString(),
-            jsonObject.has("usuario") ? jsonObject.get("usuario").getAsString() : null,
-            jsonObject.has("senha") ? jsonObject.get("senha").getAsString() : null,
-            jsonObject.get("nivel").getAsString(),
-            true, // ou use jsonObject.get("situacao").getAsBoolean() se enviar no JSON
-            jsonObject.get("email").getAsString(),
-            jsonObject.get("telefone").getAsString(), // telefonePessoa (adicione se enviar no JSON)
-            jsonObject.get("cep").getAsString(),
-            jsonObject.get("numero").getAsInt(),
-            jsonObject.get("complemento").getAsString(),
-            cnpj,
-            jsonObject.get("razaosocial").getAsString(),
-            jsonObject.get("inscricaoestadual").getAsString(),
-            jsonObject.has("site") && !jsonObject.get("site").isJsonNull() ? jsonObject.get("site").getAsString() : null
-        );
+
+        Parceiro parceiro = montarParceiro(jsonObject, 0, true);
         parceiro.setTipoParceiro(lerTipo(jsonObject));
         lerEndereco(jsonObject, parceiro);
 

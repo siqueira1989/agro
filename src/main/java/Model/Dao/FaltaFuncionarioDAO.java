@@ -35,14 +35,14 @@ public class FaltaFuncionarioDAO {
         String sql = "SELECT ff.*, p.nomepessoa "
                 + "FROM falta_funcionario ff "
                 + "JOIN pessoa p ON p.idpessoa = ff.idpessoa "
-                + "WHERE ff.idpessoa = ? AND TO_CHAR(ff.datafalta,'YYYY-MM') = ? "
+                + "WHERE ff.idpessoa = ? AND " + PeriodoMes.filtro("ff.datafalta") + " "
                 + "ORDER BY ff.datafalta";
         List<FaltaFuncionario> lista = new ArrayList<>();
         PostgresConnection pc = new PostgresConnection();
         try (Connection c = pc.getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idFuncionario);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     FaltaFuncionario f = new FaltaFuncionario();
@@ -107,6 +107,17 @@ public class FaltaFuncionarioDAO {
             }
         }
         return 0;
+    }
+
+    /** Bug 6: true se já há falta lançada para a pessoa no dia (o ponto do dia deve ser recusado). */
+    public boolean existeNoDia(int idFuncionario, java.time.LocalDate data) throws SQLException {
+        String sql = "SELECT 1 FROM falta_funcionario WHERE idpessoa=? AND datafalta=?";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, idFuncionario);
+            ps.setDate(2, java.sql.Date.valueOf(data));
+            try (ResultSet rs = ps.executeQuery()) { return rs.next(); }
+        }
     }
 
     public void excluir(int idFalta) throws SQLException {

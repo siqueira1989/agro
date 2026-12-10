@@ -151,6 +151,15 @@ public class AreaProducaoDAO {
     }
 
     /** Lista os alimentos (id + nome) para o select de tipo de planta. */
+    /** Bug 20 (E2E 09/12): o Controller confere o alimento da quadra antes de gravar (FK dava 500). */
+    public boolean existeAlimento(int idAlimento) throws SQLException {
+        try (Connection conn = new PostgresConnection().getConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT 1 FROM alimento WHERE idproduto=?")) {
+            stmt.setInt(1, idAlimento);
+            try (ResultSet rs = stmt.executeQuery()) { return rs.next(); }
+        }
+    }
+
     public List<Map<String, Object>> listarAlimentos() throws SQLException {
         List<Map<String, Object>> lista = new ArrayList<>();
         String sql = "SELECT idproduto, nomeproduto FROM alimento ORDER BY nomeproduto";

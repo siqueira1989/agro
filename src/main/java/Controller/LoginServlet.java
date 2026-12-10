@@ -76,6 +76,13 @@ public class LoginServlet extends HttpServlet {
                 return;
             }
 
+            // Bug 1 do E2E 09/12/2026: só níveis com acesso ao painel entram.
+            if (!Filter.AuthFilter.nivelPermitido(pessoaLogada.getNivelPessoa())) {
+                writeJson(resp, HttpServletResponse.SC_FORBIDDEN, false,
+                        "Seu usuário não tem acesso ao sistema administrativo.");
+                return;
+            }
+
             HttpSession session = req.getSession(true);
             req.changeSessionId();   // evita fixação de sessão: novo id após autenticar
             session.setAttribute("usuarioLogado", pessoaLogada);

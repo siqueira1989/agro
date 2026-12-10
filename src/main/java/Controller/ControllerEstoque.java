@@ -44,11 +44,15 @@ public class ControllerEstoque extends HttpServlet {
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         resp.setContentType("application/json");
         resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        try (PrintWriter out = resp.getWriter()) {
+        try {
             if ("movimentos".equalsIgnoreCase(req.getParameter("acao"))) {
                 String idParam = req.getParameter("idinsumo");
                 if (idParam == null || idParam.isBlank()) { writeJson(resp, 400, false, "Insumo obrigatório."); return; }
-                out.print(gson.toJson(movDAO.listarPorInsumo(Integer.parseInt(idParam.trim()))));
+                int idInsumo;
+                try { idInsumo = Integer.parseInt(idParam.trim()); }
+                catch (NumberFormatException nfe) { writeJson(resp, 400, false, "Insumo inválido."); return; }
+                String json = gson.toJson(movDAO.listarPorInsumo(idInsumo));
+                try (PrintWriter out = resp.getWriter()) { out.print(json); }
                 return;
             }
             writeJson(resp, 400, false, "Ação inválida.");
@@ -74,6 +78,9 @@ public class ControllerEstoque extends HttpServlet {
             }
         } catch (EstoqueInsuficienteException e) {
             writeJson(resp, 400, false, e.getMessage());
+        } catch (java.time.format.DateTimeParseException e) {
+            // Bug 22 (E2E 09/12): data inválida dava 500.
+            writeJson(resp, 400, false, "Data inválida. Use o formato AAAA-MM-DD.");
         } catch (Exception e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
             String cod = Util.LogUtil.erro(ControllerEstoque.class, "Falha tratada em ControllerEstoque.", e);

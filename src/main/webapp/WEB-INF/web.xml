@@ -225,4 +225,13 @@
         <!-- sessão só por cookie: nunca ;jsessionid= na URL (vaza em logs/Referer) -->
         <tracking-mode>COOKIE</tracking-mode>
     </session-config>
+    <!-- Bug 23 (E2E 09/12/2026): nunca mostrar a pilha/versão do Tomcat ao usuário. -->
+    <error-page>
+        <exception-type>java.lang.Throwable</exception-type>
+        <location>/erro.jsp</location>
+    </error-page>
+    <error-page>
+        <error-code>500</error-code>
+        <location>/erro.jsp</location>
+    </error-page>
 </web-app>

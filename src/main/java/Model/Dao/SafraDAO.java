@@ -48,7 +48,7 @@ public class SafraDAO {
                     preencherSafra(st, s);
                     ResultSet rs = st.executeQuery(); rs.next(); id = rs.getInt(1);
                 }
-                for (SafraTalhao t : s.getTalhoes()) inserirTalhao(c, id, t);
+                for (SafraTalhao t : s.getTalhoes()) inserirTalhao(c, id, s.getIdAreaProducao(), t);
                 c.commit();
                 s.setIdSafra(id);
                 return id;
@@ -73,7 +73,7 @@ public class SafraDAO {
                 try (PreparedStatement d = c.prepareStatement("DELETE FROM safra_talhao WHERE id_safra=?")) {
                     d.setInt(1, s.getIdSafra()); d.executeUpdate();
                 }
-                for (SafraTalhao t : s.getTalhoes()) inserirTalhao(c, s.getIdSafra(), t);
+                for (SafraTalhao t : s.getTalhoes()) inserirTalhao(c, s.getIdSafra(), s.getIdAreaProducao(), t);
                 c.commit();
             } catch (SQLException | AreaInvalidaException | SobreposicaoException e) { c.rollback(); throw e; }
             finally { c.setAutoCommit(true); }
@@ -139,13 +139,24 @@ public class SafraDAO {
         if (s.getIdAreaProducao() != null) st.setInt(9, s.getIdAreaProducao()); else st.setNull(9, Types.INTEGER);
     }
 
-    /** Insere um vínculo talhão, validando a área destinada contra a área real do talhão. */
-    private void inserirTalhao(Connection c, int idSafra, SafraTalhao t) throws SQLException, AreaInvalidaException {
-        BigDecimal areaReal = BigDecimal.ZERO; String nomeQ = "talhão";
-        try (PreparedStatement q = c.prepareStatement("SELECT nome_quadra, area_ha FROM quadra WHERE idquadra=?")) {
+    /**
+     * Insere um vínculo talhão, validando a área destinada contra a área real do talhão e (bug 19
+     * do E2E 09/12) que o talhão existe e pertence à Área de Produção da safra.
+     */
+    private void inserirTalhao(Connection c, int idSafra, Integer idArea, SafraTalhao t) throws SQLException, AreaInvalidaException {
+        BigDecimal areaReal = BigDecimal.ZERO; String nomeQ = "talhão"; Integer areaDoTalhao = null; boolean existe = false;
+        try (PreparedStatement q = c.prepareStatement("SELECT nome_quadra, area_ha, idareaproducao FROM quadra WHERE idquadra=?")) {
             q.setInt(1, t.getIdQuadra());
-            ResultSet rs = q.executeQuery();
-            if (rs.next()) { nomeQ = rs.getString(1); areaReal = nz(rs.getBigDecimal(2)); }
+            try (ResultSet rs = q.executeQuery()) {
+                if (rs.next()) {
+                    existe = true; nomeQ = rs.getString(1); areaReal = nz(rs.getBigDecimal(2));
+                    areaDoTalhao = (Integer) rs.getObject(3);
+                }
+            }
+        }
+        if (!existe) throw new AreaInvalidaException("Talhão #" + t.getIdQuadra() + " não encontrado.");
+        if (idArea == null || !idArea.equals(areaDoTalhao)) {
+            throw new AreaInvalidaException("O talhão \"" + nomeQ + "\" não pertence à Área de Produção da safra.");
         }
         if (areaReal.signum() > 0 && nz(t.getAreaDestinadaHa()).compareTo(areaReal) > 0) {
             throw new AreaInvalidaException("Área destinada (" + t.getAreaDestinadaHa().toPlainString()

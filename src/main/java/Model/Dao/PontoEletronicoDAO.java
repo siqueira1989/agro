@@ -229,12 +229,12 @@ public class PontoEletronicoDAO {
 
     public int somarMinutosExtras(int idFuncionario, String periodo) throws SQLException {
         String sql = "SELECT COALESCE(SUM(extra_minutos),0) FROM ponto_eletronico "
-                + "WHERE idpessoa = ? AND TO_CHAR(dataregistro,'YYYY-MM') = ?";
+                + "WHERE idpessoa = ? AND " + PeriodoMes.filtro("dataregistro");
         PostgresConnection pc = new PostgresConnection();
         try (Connection c = pc.getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idFuncionario);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) return rs.getInt(1);
             }

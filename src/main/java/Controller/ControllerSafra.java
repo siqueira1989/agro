@@ -44,14 +44,25 @@ public class ControllerSafra extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         resp.setContentType("application/json"); resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        try (PrintWriter out = resp.getWriter()) {
+        // Sem try-with-resources: fechar o writer antes do catch confirmava a resposta e o status de erro se perdia.
+        try {
+            PrintWriter out = resp.getWriter();
             if (req.getParameter("culturas") != null) { out.print(gson.toJson(listarCulturas())); return; }
             if (req.getParameter("talhoes") != null)  { out.print(gson.toJson(listarQuadras())); return; }
-            if (req.getParameter("resumo") != null)   { out.print(gson.toJson(dao.resumoFinanceiro(Integer.parseInt(req.getParameter("resumo"))))); return; }
+            if (req.getParameter("resumo") != null)   {
+                // Bug 25 (E2E 09/12): resumo=null/abc dava NumberFormatException → 500.
+                int idResumo = idPositivo(req.getParameter("resumo"));
+                if (idResumo <= 0) { writeJson(resp, 400, false, "Safra inválida: informe o id numérico (resumo=ID)."); return; }
+                out.print(gson.toJson(dao.resumoFinanceiro(idResumo))); return;
+            }
             if (req.getParameter("resolver") != null) {
                 String data = req.getParameter("data");
-                LocalDate d = (data == null || data.isBlank()) ? LocalDate.now() : LocalDate.parse(data);
-                String[] sf = dao.resolverSafra(Integer.parseInt(req.getParameter("resolver")), d);
+                LocalDate d;
+                try { d = (data == null || data.isBlank()) ? LocalDate.now() : LocalDate.parse(data); }
+                catch (java.time.format.DateTimeParseException e) { writeJson(resp, 400, false, "Data inválida. Use AAAA-MM-DD."); return; }
+                int idQ = idPositivo(req.getParameter("resolver"));
+                if (idQ <= 0) { writeJson(resp, 400, false, "Talhão inválido."); return; }
+                String[] sf = dao.resolverSafra(idQ, d);
                 Map<String, Object> m = new LinkedHashMap<>();
                 if (sf != null) { m.put("idSafra", Integer.parseInt(sf[0])); m.put("nome", sf[1]); m.put("status", sf[2]); }
                 out.print(gson.toJson(m));
@@ -59,7 +70,9 @@ public class ControllerSafra extends HttpServlet {
             }
             String id = req.getParameter("id");
             if (id != null && !id.isBlank()) {
-                Safra s = dao.buscarPorId(Integer.parseInt(id.trim()));
+                int idS = idPositivo(id);
+                if (idS <= 0) { writeJson(resp, 400, false, "Safra inválida."); return; }
+                Safra s = dao.buscarPorId(idS);
                 if (s != null) out.print(gson.toJson(s)); else writeJson(resp, 404, false, "Safra não encontrada.");
                 return;
             }
@@ -142,6 +155,12 @@ writeJson(resp, 500, false, "Erro interno: " + cod);
             }
         }
         return l;
+    }
+
+    /** Id positivo vindo da URL; ausente, "null" ou não numérico → 0. */
+    private static int idPositivo(String s) {
+        if (s == null) return 0;
+        try { int v = Integer.parseInt(s.trim()); return v > 0 ? v : 0; } catch (NumberFormatException e) { return 0; }
     }
 
     private void writeJson(HttpServletResponse resp, int status, boolean ok, String msg) throws IOException {

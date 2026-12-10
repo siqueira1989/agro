@@ -42,6 +42,8 @@ import java.util.Map;
 public class ControllerDiarioCampo extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
+    /** Bug 12 (E2E 09/12): teto de horas trabalhadas por funcionário num mesmo dia (todos os diários). */
+    private static final java.math.BigDecimal MAX_HORAS_DIA = new java.math.BigDecimal("16");
     private DiarioCampoDAO dao;
     private TipoAtividadeDAO tipoDAO;
     private SafraDAO safraDAO;
@@ -69,7 +71,10 @@ public class ControllerDiarioCampo extends HttpServlet {
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         resp.setContentType("application/json");
         resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        try (PrintWriter out = resp.getWriter()) {
+        // Sem try-with-resources: fechar o writer antes do catch confirmava a resposta com 200
+        // vazio e o status de erro (400/500) do catch se perdia.
+        try {
+            PrintWriter out = resp.getWriter();
             if (req.getParameter("tiposatividade") != null) { out.print(gson.toJson(tipoDAO.listar(true))); return; }
             if (req.getParameter("funcionarios") != null)  {
                 String dataStr = req.getParameter("data");
@@ -94,9 +99,15 @@ public class ControllerDiarioCampo extends HttpServlet {
                 return;
             }
             out.print(gson.toJson(dao.listar(
-                    intOrNull(req.getParameter("area")), intOrNull(req.getParameter("quadra")),
-                    intOrNull(req.getParameter("cultura")), intOrNull(req.getParameter("tipo")),
+                    intParam(req, "area"), intParam(req, "quadra"),
+                    intParam(req, "cultura"), intParam(req, "tipo"),
                     req.getParameter("status"), req.getParameter("de"), req.getParameter("ate"))));
+        } catch (IllegalArgumentException e) {
+            // Bug 27/22 (E2E 09/12): filtro não numérico (ex.: area=5 OR 1=1), id inválido ou
+            // data mal formada em de/ate → 400, nunca "ignora o filtro e devolve tudo" nem 500.
+            String msg = e.getMessage();
+            if (e instanceof NumberFormatException || msg == null || msg.isBlank()) msg = "Parâmetro inválido.";
+            writeJson(resp, 400, false, msg);
         } catch (Exception e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
             String cod = Util.LogUtil.erro(ControllerDiarioCampo.class, "Falha tratada em ControllerDiarioCampo.", e);
@@ -161,6 +172,9 @@ public class ControllerDiarioCampo extends HttpServlet {
         for (DiarioFuncionario f : d.getFuncionarios()) {
             if (f.getHorasTrabalhadas() != null && f.getHorasTrabalhadas().signum() < 0) {
                 writeJson(resp, 400, false, "Horas trabalhadas não podem ser negativas."); return;
+            }
+            if (f.getHorasTrabalhadas() != null && f.getHorasTrabalhadas().compareTo(MAX_HORAS_DIA) > 0) {
+                writeJson(resp, 400, false, "Horas trabalhadas não podem passar de " + MAX_HORAS_DIA.toPlainString() + " h por dia."); return;
             }
         }
         // Cadastro aberto pela página Colheita (abrirColheita=1): só Colheita.
@@ -267,6 +281,9 @@ public class ControllerDiarioCampo extends HttpServlet {
                 DiarioFuncionario f = gson.fromJson(je, DiarioFuncionario.class);
                 if (f.getHorasTrabalhadas() != null && f.getHorasTrabalhadas().signum() < 0) {
                     writeJson(resp, 400, false, "Horas trabalhadas não podem ser negativas."); return;
+                }
+                if (f.getHorasTrabalhadas() != null && f.getHorasTrabalhadas().compareTo(MAX_HORAS_DIA) > 0) {
+                    writeJson(resp, 400, false, "Horas trabalhadas não podem passar de " + MAX_HORAS_DIA.toPlainString() + " h por dia."); return;
                 }
                 funcionarios.add(f);
             }
@@ -494,6 +511,33 @@ public class ControllerDiarioCampo extends HttpServlet {
                         + ". Cada funcionário só pode ser lançado uma vez por dia na atividade.");
                 return false;
             }
+            // Bug 12 (E2E 09/12): no máximo 16 h por funcionário no dia, somando as linhas novas
+            // com as já gravadas em QUALQUER diário não cancelado da mesma data.
+            Map<Integer, java.math.BigDecimal> horasNovas = new LinkedHashMap<>();
+            for (DiarioFuncionario f : e.getValue()) {
+                if (f.getHorasTrabalhadas() == null) continue;
+                horasNovas.merge(f.getIdPessoa(), f.getHorasTrabalhadas(), java.math.BigDecimal::add);
+            }
+            if (!horasNovas.isEmpty()) {
+                Map<Integer, java.math.BigDecimal> jaLancadas = dao.horasNoDia(horasNovas.keySet(), dt);
+                List<Integer> excedem = new ArrayList<>();
+                for (Map.Entry<Integer, java.math.BigDecimal> h : horasNovas.entrySet()) {
+                    java.math.BigDecimal total = h.getValue().add(jaLancadas.getOrDefault(h.getKey(), java.math.BigDecimal.ZERO));
+                    if (total.compareTo(MAX_HORAS_DIA) > 0) excedem.add(h.getKey());
+                }
+                if (!excedem.isEmpty()) {
+                    Map<Integer, String> nomes = dao.nomesPessoas(excedem);
+                    List<String> ns = new ArrayList<>();
+                    for (Integer idp : excedem) {
+                        java.math.BigDecimal total = horasNovas.get(idp).add(jaLancadas.getOrDefault(idp, java.math.BigDecimal.ZERO));
+                        ns.add(nomes.getOrDefault(idp, "#" + idp) + " (" + total.stripTrailingZeros().toPlainString() + " h)");
+                    }
+                    writeJson(resp, 400, false, String.join(", ", ns) + (ns.size() == 1 ? " passaria" : " passariam")
+                            + " de " + MAX_HORAS_DIA.toPlainString() + " h trabalhadas em " + dt.format(br)
+                            + ", somando os diários do dia. Ajuste as horas.");
+                    return false;
+                }
+            }
             if (exigirPresenca) {
                 java.util.Set<Integer> novos = new java.util.LinkedHashSet<>();
                 for (DiarioFuncionario f : e.getValue()) novos.add(f.getIdPessoa());
@@ -518,7 +562,13 @@ public class ControllerDiarioCampo extends HttpServlet {
         }
     }
 
-    private Integer intOrNull(String s) { try { return s == null || s.isBlank() ? null : Integer.parseInt(s.trim()); } catch (Exception e) { return null; } }
+    /** Filtro inteiro opcional: ausente/vazio → null; presente e não numérico → IllegalArgumentException (400). */
+    private Integer intParam(HttpServletRequest req, String nome) {
+        String s = req.getParameter(nome);
+        if (s == null || s.isBlank()) return null;
+        try { return Integer.parseInt(s.trim()); }
+        catch (NumberFormatException e) { throw new IllegalArgumentException("Parâmetro '" + nome + "' inválido: deve ser um número."); }
+    }
     private int getInt(JsonObject jo, String k) { try { return jo.has(k) && !jo.get(k).isJsonNull() ? jo.get(k).getAsInt() : 0; } catch (Exception e) { return 0; } }
     private String getStr(JsonObject jo, String k) { return jo.has(k) && !jo.get(k).isJsonNull() ? jo.get(k).getAsString() : null; }
     private Map<String, Object> okPayload(String msg) { Map<String, Object> m = new LinkedHashMap<>(); m.put("ok", true); m.put("msg", msg); return m; }

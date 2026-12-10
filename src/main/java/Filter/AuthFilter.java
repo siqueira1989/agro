@@ -50,6 +50,20 @@ import java.util.Set;
 @WebFilter(urlPatterns = {"/*"})
 public class AuthFilter implements Filter {
 
+    /**
+     * Níveis de usuário com acesso ao sistema (bug 1 do teste E2E de 09/12/2026).
+     * Antes, qualquer sessão valia: um usuário PARCEIRO (comprador externo) lia a
+     * lista de funcionários com CPF e cadastrava máquinas. Hoje todas as telas e
+     * rotas são administrativas e não existe portal do parceiro; por isso só o
+     * nível ADMIN entra. Um portal futuro deve ganhar aqui um mapa rota → níveis.
+     */
+    private static final Set<String> NIVEIS_PERMITIDOS = new HashSet<>(Arrays.asList("ADMIN"));
+
+    /** Usado também pelo LoginServlet para recusar o login de níveis sem acesso. */
+    public static boolean nivelPermitido(String nivel) {
+        return nivel != null && NIVEIS_PERMITIDOS.contains(nivel.trim().toUpperCase());
+    }
+
     /** Caminhos exatos liberados sem sessão. */
     private static final Set<String> PUBLICOS_EXATOS = new HashSet<>(Arrays.asList(
         // "/" NÃO entra aqui: a raiz cai no welcome-file index.jsp e serviria o
@@ -99,6 +113,11 @@ public class AuthFilter implements Filter {
         HttpSession sessao = req.getSession(false);
         boolean autenticado = sessao != null && sessao.getAttribute("usuarioLogado") != null;
 
+        if (autenticado && !nivelPermitido(nivelDaSessao(sessao))) {
+            proibir(req, res, sessao, caminho);
+            return;
+        }
+
         if (autenticado) {
             // Páginas autenticadas não podem ficar no cache do navegador: sem isto,
             // o botão "voltar" depois do logout ainda mostra os dados.
@@ -111,6 +130,30 @@ public class AuthFilter implements Filter {
         }
 
         negar(req, res, caminho);
+    }
+
+    private static String nivelDaSessao(HttpSession sessao) {
+        Object u = sessao.getAttribute("usuarioLogado");
+        return (u instanceof Model.Model.Pessoa) ? ((Model.Model.Pessoa) u).getNivelPessoa() : null;
+    }
+
+    /** Sessão válida, mas de nível sem acesso: 403 e a sessão é encerrada. */
+    private void proibir(HttpServletRequest req, HttpServletResponse res, HttpSession sessao, String caminho)
+            throws IOException {
+        LogUtil.aviso(AuthFilter.class, "Acesso negado por nível ("
+                + nivelDaSessao(sessao) + ") em " + req.getMethod() + " " + caminho, null);
+        sessao.invalidate();
+        if (ehChamadaDeDados(req)) {
+            res.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            res.setContentType("application/json");
+            res.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            try (PrintWriter out = res.getWriter()) {
+                out.print("{\"ok\":false,\"autenticado\":false,"
+                        + "\"msg\":\"Seu usuário não tem acesso a esta área.\"}");
+            }
+            return;
+        }
+        res.sendRedirect(req.getContextPath() + "/login.jsp?negado=1");
     }
 
     private boolean ehPublico(String caminho) {

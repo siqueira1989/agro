@@ -72,12 +72,12 @@ public class LancamentoEmpreitaDAO {
 
     public List<LancamentoEmpreita> listarPorMes(int idpessoa, String periodo) throws SQLException {
         String sql = "SELECT * FROM lancamento_empreita "
-                + "WHERE idpessoa=? AND TO_CHAR(data_empreita,'YYYY-MM')=? ORDER BY data_empreita";
+                + "WHERE idpessoa=? AND " + PeriodoMes.filtro("data_empreita") + " ORDER BY data_empreita";
         List<LancamentoEmpreita> lista = new ArrayList<>();
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idpessoa);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) lista.add(mapear(rs));
             }
@@ -87,11 +87,11 @@ public class LancamentoEmpreitaDAO {
 
     public BigDecimal somarPorMes(int idpessoa, String periodo) throws SQLException {
         String sql = "SELECT COALESCE(SUM(valor),0) FROM lancamento_empreita "
-                + "WHERE idpessoa=? AND TO_CHAR(data_empreita,'YYYY-MM')=?";
+                + "WHERE idpessoa=? AND " + PeriodoMes.filtro("data_empreita");
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idpessoa);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO;
             }

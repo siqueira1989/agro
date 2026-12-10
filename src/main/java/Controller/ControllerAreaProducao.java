@@ -55,7 +55,9 @@ public class ControllerAreaProducao extends HttpServlet {
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         resp.setContentType("application/json");
         resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        try (PrintWriter out = resp.getWriter()) {
+        // Sem try-with-resources: fechar o writer antes do catch confirmava a resposta e o status de erro se perdia.
+        try {
+            PrintWriter out = resp.getWriter();
             String id = req.getParameter("id");
             String quadras = req.getParameter("quadras");
             String alimentos = req.getParameter("alimentos");
@@ -73,6 +75,8 @@ public class ControllerAreaProducao extends HttpServlet {
                 out.print(gson.toJson(lista));
             }
             out.flush();
+        } catch (NumberFormatException e) {
+            writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false, "Parâmetro inválido: id deve ser numérico.", "page");
         } catch (SQLException e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
             String cod = Util.LogUtil.erro(ControllerAreaProducao.class, "Falha tratada em ControllerAreaProducao.", e);
@@ -144,6 +148,10 @@ public class ControllerAreaProducao extends HttpServlet {
                         "Cadastre ao menos uma quadra de produção.", "page");
                 return;
             }
+            for (Quadra q : quadras) {
+                String erro = validarQuadra(q.getNomeQuadra(), q.getNumeroPlantas(), q.getAreaHa(), q.getIdAlimento());
+                if (erro != null) { writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false, erro, "page"); return; }
+            }
             AreaProducao area = new AreaProducao();
             area.setPropriedadeAreaProducao(propriedade);
             area.setProprietarioAreaProducao(proprietario);
@@ -182,7 +190,7 @@ public class ControllerAreaProducao extends HttpServlet {
             quadra.setNomeQuadra(nome.trim());
             Integer plantas = getInt(q, "numeroPlantas");
             quadra.setNumeroPlantas(plantas != null ? plantas : 0);
-            quadra.setAreaHa(getBD(q, "areaHa"));
+            quadra.setAreaHa(getBD(q, "areaHa"));   // negativos recusados em validarQuadra
             quadra.setIdAlimento(getInt(q, "idAlimento"));
             lista.add(quadra);
         }
@@ -209,6 +217,11 @@ public class ControllerAreaProducao extends HttpServlet {
         if (id == null || isBlank(propriedade) || isBlank(proprietario) || isBlank(sigla)) {
             writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false,
                     "Dados obrigatórios não informados.", "page");
+            return;
+        }
+        if (qtd != null && qtd < 0) {
+            writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false,
+                    "Quantidade de plantas não pode ser negativa.", "page");
             return;
         }
         try {
@@ -276,6 +289,8 @@ public class ControllerAreaProducao extends HttpServlet {
             return;
         }
         try {
+            String erro = validarQuadra(nome, plantas, getBD(jo, "areaHa"), idAlimento);
+            if (erro != null) { writeJson(resp, HttpServletResponse.SC_BAD_REQUEST, false, erro, "page"); return; }
             Quadra q = new Quadra();
             q.setIdAreaProducao(idArea);
             q.setNomeQuadra(nome.trim());
@@ -315,6 +330,18 @@ public class ControllerAreaProducao extends HttpServlet {
             writeJson(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
                     "Erro ao alterar a quadra: " + cod, "page");
         }
+    }
+
+    /**
+     * Bug 20 (E2E 09/12): plantas e hectares negativos eram aceitos e alimento inexistente
+     * estourava a FK (500). Devolve a mensagem de erro para o usuário, ou null se a quadra é válida.
+     */
+    private String validarQuadra(String nome, Integer plantas, java.math.BigDecimal areaHa, Integer idAlimento) throws SQLException {
+        String rotulo = isBlank(nome) ? "da quadra" : "da quadra \"" + nome.trim() + "\"";
+        if (plantas != null && plantas < 0) return "O número de plantas " + rotulo + " não pode ser negativo.";
+        if (areaHa != null && areaHa.signum() < 0) return "A área (ha) " + rotulo + " não pode ser negativa.";
+        if (idAlimento != null && !dao.existeAlimento(idAlimento)) return "Tipo de planta (alimento) " + rotulo + " não encontrado.";
+        return null;
     }
 
     private boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }

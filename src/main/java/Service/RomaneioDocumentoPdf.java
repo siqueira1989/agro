@@ -37,6 +37,27 @@ public final class RomaneioDocumentoPdf {
 
     private RomaneioDocumentoPdf() { }
 
+    /**
+     * P1 (E2E 09/12): antes era {@code new Fontes()} a cada PDF, relendo os 3 TTF da Calibri
+     * (3,7–5,6 s por documento). As BaseFont são imutáveis depois de criadas e podem ser
+     * compartilhadas entre documentos e threads (o subconjunto de glifos usados fica no
+     * PdfWriter de cada documento), então ficam num campo static, criadas uma vez só, sob
+     * demanda (double-checked locking com volatile). Se a criação falhar, nada é guardado e a
+     * próxima requisição tenta de novo.
+     */
+    private static volatile Fontes fontesCache;
+
+    private static Fontes fontes() throws Exception {
+        Fontes f = fontesCache;
+        if (f == null) {
+            synchronized (RomaneioDocumentoPdf.class) {
+                f = fontesCache;
+                if (f == null) { f = new Fontes(); fontesCache = f; }
+            }
+        }
+        return f;
+    }
+
     private static final class Fontes {
         final BaseFont normal, negrito, italico;
         Fontes() throws Exception {
@@ -60,7 +81,7 @@ public final class RomaneioDocumentoPdf {
 
     @SuppressWarnings("unchecked")
     public static byte[] gerar(Map<String, Object> d) throws Exception {
-        Fontes fx = new Fontes();
+        Fontes fx = fontes();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Document doc = new Document(PageSize.A4, 36.65f, 36.65f, 24f, 40f);
         PdfWriter w = PdfWriter.getInstance(doc, out);

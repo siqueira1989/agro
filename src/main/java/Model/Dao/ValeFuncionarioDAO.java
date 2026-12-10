@@ -38,9 +38,60 @@ public class ValeFuncionarioDAO {
         String sql = "SELECT vf.*, p.nomepessoa "
                 + "FROM vale_funcionario vf "
                 + "JOIN pessoa p ON p.idpessoa = vf.idpessoa "
-                + "WHERE vf.idpessoa=? AND TO_CHAR(vf.datavale,'YYYY-MM')=? "
+                + "WHERE vf.idpessoa=? AND " + PeriodoMes.filtro("vf.datavale") + " "
                 + "ORDER BY vf.datavale";
         return executarLista(sql, idFuncionario, periodo);
+    }
+
+    /** Vale pelo id (com status), ou null. Usado para validar exclusão/baixa (bug 9). */
+    public ValeFuncionario buscarPorId(int idVale) throws SQLException {
+        String sql = "SELECT vf.*, p.nomepessoa FROM vale_funcionario vf "
+                + "JOIN pessoa p ON p.idpessoa = vf.idpessoa WHERE vf.idvale=?";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, idVale);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapRow(rs) : null;
+            }
+        }
+    }
+
+    /**
+     * Tipo do funcionário (CLT, DIARISTA, EMPREITA, PRODUCAO) pela tabela concreta da
+     * herança de {@code funcionario}; null se a pessoa não é funcionário (bug 9).
+     */
+    public String tipoFuncionarioDaPessoa(int idPessoa) throws SQLException {
+        String sql = "SELECT tableoid::regclass::text AS tabela, tipofuncionario::text AS tipo "
+                + "FROM funcionario WHERE idpessoa=?";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, idPessoa);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                String tabela = rs.getString("tabela");
+                if (tabela != null) {
+                    tabela = tabela.replace("public.", "").replace("\"", "");
+                    switch (tabela) {
+                        case "funcionarioclt":      return "CLT";
+                        case "funcionariodiarista": return "DIARISTA";
+                        case "funcionarioempreita": return "EMPREITA";
+                        case "funcionarioproducao": return "PRODUCAO";
+                        default: break;
+                    }
+                }
+                return rs.getString("tipo");
+            }
+        }
+    }
+
+    /** Exclui só vale PENDENTE (atômico); devolve quantas linhas saíram (0 = não excluiu). */
+    public int excluirPendente(int idVale) throws SQLException {
+        String sql = "DELETE FROM vale_funcionario WHERE idvale=? AND statusvale='PENDENTE'";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, idVale);
+            return ps.executeUpdate();
+        }
     }
 
     public List<ValeFuncionario> listarPendentes(int idFuncionario) throws SQLException {
@@ -62,11 +113,11 @@ public class ValeFuncionarioDAO {
 
     public BigDecimal somarPorMes(int idFuncionario, String periodo) throws SQLException {
         String sql = "SELECT COALESCE(SUM(valor),0) FROM vale_funcionario "
-                + "WHERE idpessoa=? AND TO_CHAR(datavale,'YYYY-MM')=?";
+                + "WHERE idpessoa=? AND " + PeriodoMes.filtro("datavale");
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idFuncionario);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO;
             }
@@ -96,11 +147,11 @@ public class ValeFuncionarioDAO {
 
     public void marcarDescontadosPorMes(int idFuncionario, String periodo) throws SQLException {
         String sql = "UPDATE vale_funcionario SET statusvale='DESCONTADO' "
-                + "WHERE idpessoa=? AND TO_CHAR(datavale,'YYYY-MM')=? AND statusvale='PENDENTE'";
+                + "WHERE idpessoa=? AND " + PeriodoMes.filtro("datavale") + " AND statusvale='PENDENTE'";
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idFuncionario);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             ps.executeUpdate();
         }
     }
@@ -120,7 +171,7 @@ public class ValeFuncionarioDAO {
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idFuncionario);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) lista.add(mapRow(rs));
             }

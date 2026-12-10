@@ -658,9 +658,12 @@ public class DiarioCampoDAO {
             c.setAutoCommit(false);
             try {
                 String[] cab = statusNumeroData(c, idDiario);
-                if (cab == null) throw new SQLException("Diário não encontrado.");
+                // Bug 22 (E2E 09/12): eram SQLException → 500. Regra de negócio vira
+                // IllegalArgumentException, que o Controller responde como 400 com a mensagem.
+                if (cab == null) throw new IllegalArgumentException("Diário não encontrado.");
                 if (!"PLANEJADA".equals(cab[0]) && !"EM_ANDAMENTO".equals(cab[0]))
-                    throw new SQLException("Somente diários PLANEJADA/EM_ANDAMENTO podem ser finalizados.");
+                    throw new IllegalArgumentException("Este diário está " + cab[0]
+                            + ". Somente diários PLANEJADA/EM_ANDAMENTO podem ser finalizados.");
                 LocalDate dataMov = cab[2] != null ? LocalDate.parse(cab[2]) : LocalDate.now();
 
                 recalcularCustos(c, idDiario);
@@ -680,9 +683,37 @@ public class DiarioCampoDAO {
                 }
                 criarLoteColheitaSeAplicavel(c, idDiario);
                 c.commit();
-            } catch (SQLException | EstoqueInsuficienteException e) { c.rollback(); throw e; }
+            } catch (SQLException | EstoqueInsuficienteException | RuntimeException e) { c.rollback(); throw e; }
             finally { c.setAutoCommit(true); }
         }
+    }
+
+    /**
+     * Horas já lançadas por pessoa numa data, somando TODOS os diários não cancelados (bug 12 do
+     * E2E 09/12: limite de 16 h por funcionário por dia). O Controller soma as linhas novas.
+     */
+    public Map<Integer, BigDecimal> horasNoDia(java.util.Collection<Integer> idsPessoa, LocalDate data) throws SQLException {
+        Map<Integer, BigDecimal> out = new java.util.HashMap<>();
+        if (idsPessoa == null || idsPessoa.isEmpty() || data == null) return out;
+        String sql = "SELECT df.idpessoa, COALESCE(SUM(df.horas_trabalhadas),0) FROM diario_funcionario df "
+                + "JOIN diario_campo d ON d.iddiario=df.iddiario "
+                + "WHERE df.idpessoa = ANY (?) AND df.data_execucao=? AND COALESCE(d.status,'') <> 'CANCELADA' "
+                + "GROUP BY df.idpessoa";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement st = c.prepareStatement(sql)) {
+            st.setArray(1, c.createArrayOf("integer", idsPessoa.toArray()));
+            st.setDate(2, Date.valueOf(data));
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) out.put(rs.getInt(1), nz(rs.getBigDecimal(2)));
+            }
+        }
+        return out;
+    }
+
+    /** P2 (E2E 09/12): "YYYY-MM" → [1º dia do mês, 1º dia do mês seguinte) para usar índice em vez de TO_CHAR. */
+    private static Date[] intervaloMes(String periodo) {
+        java.time.YearMonth ym = java.time.YearMonth.parse(periodo);
+        return new Date[] { Date.valueOf(ym.atDay(1)), Date.valueOf(ym.plusMonths(1).atDay(1)) };
     }
 
     /**
@@ -737,11 +768,12 @@ public class DiarioCampoDAO {
         String sql = "SELECT DISTINCT df.data_execucao FROM diario_funcionario df "
                 + "JOIN diario_campo d ON d.iddiario = df.iddiario "
                 + "WHERE df.idpessoa=? AND df.regime_trabalho='PRODUCAO' "
-                + "AND TO_CHAR(df.data_execucao,'YYYY-MM')=? AND COALESCE(d.status,'') <> 'CANCELADA'";
+                + "AND df.data_execucao >= ? AND df.data_execucao < ? AND COALESCE(d.status,'') <> 'CANCELADA'";
         List<LocalDate> out = new ArrayList<>();
+        Date[] mes = intervaloMes(periodo);
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement st = c.prepareStatement(sql)) {
-            st.setInt(1, idpessoa); st.setString(2, periodo);
+            st.setInt(1, idpessoa); st.setDate(2, mes[0]); st.setDate(3, mes[1]);
             try (ResultSet rs = st.executeQuery()) {
                 while (rs.next()) { Date d = rs.getDate(1); if (d != null) out.add(d.toLocalDate()); }
             }
@@ -754,10 +786,11 @@ public class DiarioCampoDAO {
         String sql = "SELECT COALESCE(SUM(df.valor_regime),0) FROM diario_funcionario df "
                 + "JOIN diario_campo d ON d.iddiario = df.iddiario "
                 + "WHERE df.idpessoa=? AND df.regime_trabalho='PRODUCAO' "
-                + "AND TO_CHAR(df.data_execucao,'YYYY-MM')=? AND COALESCE(d.status,'') <> 'CANCELADA'";
+                + "AND df.data_execucao >= ? AND df.data_execucao < ? AND COALESCE(d.status,'') <> 'CANCELADA'";
+        Date[] mes = intervaloMes(periodo);
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement st = c.prepareStatement(sql)) {
-            st.setInt(1, idpessoa); st.setString(2, periodo);
+            st.setInt(1, idpessoa); st.setDate(2, mes[0]); st.setDate(3, mes[1]);
             try (ResultSet rs = st.executeQuery()) { return rs.next() ? nz(rs.getBigDecimal(1)) : BigDecimal.ZERO; }
         }
     }
@@ -1293,16 +1326,16 @@ public class DiarioCampoDAO {
     /** [salário mensal, carga horária diária, valor hora extra manual] do vínculo ativo, com fallback em funcionarioclt. */
     private BigDecimal[] termosCLT(Connection c, int idpessoa) throws SQLException {
         BigDecimal salario = BigDecimal.ZERO, manual = BigDecimal.ZERO; int carga = 8;
-        try {
-            // P1-8: era buscarAtivo(idpessoa), que abria OUTRA conexão dentro
-            // desta transação — uma por funcionário da atividade — e lia fora
-            // dela. Agora reaproveita a conexão corrente.
-            Vinculo v = vinculoDAO.buscarAtivo(c, idpessoa);
-            if (v != null) {
-                salario = nz(v.getSalarioMensal()); manual = nz(v.getValorHoraExtra());
-                carga = v.getCargaHorariaDiaria() > 0 ? v.getCargaHorariaDiaria() : 8;
-            }
-        } catch (SQLException ignore) {}
+        // P1-8: era buscarAtivo(idpessoa), que abria OUTRA conexão dentro
+        // desta transação — uma por funcionário da atividade — e lia fora
+        // dela. Agora reaproveita a conexão corrente.
+        // Bug 28 (E2E 09/12): havia catch (SQLException ignore). Engolir aqui deixava a
+        // transação do PostgreSQL abortada e o custo calculado com salário zero; agora propaga.
+        Vinculo v = vinculoDAO.buscarAtivo(c, idpessoa);
+        if (v != null) {
+            salario = nz(v.getSalarioMensal()); manual = nz(v.getValorHoraExtra());
+            carga = v.getCargaHorariaDiaria() > 0 ? v.getCargaHorariaDiaria() : 8;
+        }
         if (salario.signum() == 0) {
             try (PreparedStatement st = c.prepareStatement(
                     "SELECT salariomensal, cargahorariadiaria, valorhoraextra FROM funcionarioclt WHERE idpessoa=?")) {
