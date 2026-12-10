@@ -129,9 +129,6 @@ public class ControleColaborador extends HttpServlet {
             return;
         }
 
-        LocalDate inicio = ym.atDay(1);
-        LocalDate fim = ym.atEndOfMonth();
-
         try {
             List<FolhaPagamento> lancamentos = new ArrayList<>();
 
@@ -201,66 +198,6 @@ public class ControleColaborador extends HttpServlet {
             writeJson(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
                     "Erro ao listar folha: " + cod, "modal");
         }
-    }
-
-    private BigDecimal buscarValorDiarista(int idFuncionario) throws SQLException {
-        String sql = "SELECT valorpordia FROM funcionariodiarista WHERE idpessoa=?";
-        try (Connection conn = new PostgresConnection().getConnection();
-             java.sql.PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setInt(1, idFuncionario);
-            try (java.sql.ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) {
-                    BigDecimal v = rs.getBigDecimal("valorpordia");
-                    return v != null ? v : BigDecimal.ZERO;
-                }
-            }
-        }
-        return BigDecimal.ZERO;
-    }
-
-    private BigDecimal buscarValorEmpreita(int idFuncionario) throws SQLException {
-        String sql = "SELECT valorfixoacordado FROM funcionarioempreita WHERE idpessoa=?";
-        try (Connection conn = new PostgresConnection().getConnection();
-             java.sql.PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setInt(1, idFuncionario);
-            try (java.sql.ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) {
-                    BigDecimal v = rs.getBigDecimal("valorfixoacordado");
-                    return v != null ? v : BigDecimal.ZERO;
-                }
-            }
-        }
-        return BigDecimal.ZERO;
-    }
-
-    private BigDecimal[] buscarDadosProducao(int idFuncionario, String periodo) throws SQLException {
-        BigDecimal valorPorUnidade = BigDecimal.ZERO;
-        BigDecimal quantidade = BigDecimal.ZERO;
-
-        String sqlValor = "SELECT valorporunidade FROM funcionarioproducao WHERE idpessoa=?";
-        try (Connection conn = new PostgresConnection().getConnection();
-             java.sql.PreparedStatement stmt = conn.prepareStatement(sqlValor)) {
-            stmt.setInt(1, idFuncionario);
-            try (java.sql.ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) {
-                    BigDecimal v = rs.getBigDecimal("valorporunidade");
-                    valorPorUnidade = v != null ? v : BigDecimal.ZERO;
-                }
-            }
-        }
-
-        String sqlQtd = "SELECT COALESCE(SUM(quantidadeproduzida),0) as total FROM lancamento_producao "
-                + "WHERE idfuncionario=? AND periodo=?";
-        try (Connection conn = new PostgresConnection().getConnection();
-             java.sql.PreparedStatement stmt = conn.prepareStatement(sqlQtd)) {
-            stmt.setInt(1, idFuncionario);
-            stmt.setString(2, periodo);
-            try (java.sql.ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) quantidade = rs.getBigDecimal("total");
-            }
-        }
-
-        return new BigDecimal[]{quantidade, valorPorUnidade};
     }
 
     private boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }
