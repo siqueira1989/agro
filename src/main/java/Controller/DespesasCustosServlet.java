@@ -53,10 +53,28 @@ public class DespesasCustosServlet extends HttpServlet {
         }
     }
 
+    /**
+     * E2E bug 7: aceita "2,50", "1.234,56" (vírgula ⇒ ponto é milhar) e "2.50" (sem vírgula ⇒ ponto é
+     * decimal; vários pontos sem vírgula ⇒ milhar). Antes todo ponto era removido e "2.50" virava 250.
+     * E2E bug 15: valor negativo ⇒ IllegalArgumentException (400).
+     */
     private double parseBRL(String valorBRL) {
-        if (valorBRL == null) return 0.0;
-        String normalized = valorBRL.replace(".", "").replace(",", ".");
-        return Double.parseDouble(normalized);
+        java.math.BigDecimal v = parseValor(valorBRL);
+        if (v.signum() < 0) throw new IllegalArgumentException("O valor não pode ser negativo.");
+        if (v.compareTo(new java.math.BigDecimal("9999999999.99")) > 0) throw new IllegalArgumentException("Valor muito alto.");
+        return v.doubleValue();
+    }
+
+    /** Tamanho máximo da unidade (coluna varchar(10) a partir da V43). */
+    private static final int MAX_UNIDADE = 10;
+
+    /** E2E bug 14: unidade com mais de 10 caracteres ⇒ IllegalArgumentException (400), não erro SQL (500). */
+    private static String validarUnidade(String unidade) {
+        String u = unidade == null ? "" : unidade.trim();
+        if (u.length() > MAX_UNIDADE) {
+            throw new IllegalArgumentException("Unidade muito longa (máx. " + MAX_UNIDADE + " caracteres).");
+        }
+        return u;
     }
 
     /* ============================================================
@@ -160,7 +178,7 @@ public class DespesasCustosServlet extends HttpServlet {
 
             DespesasCustos bean = new DespesasCustos();
             bean.setDespesascusto(despesascusto);
-            bean.setUnidadedespesascustos(unidadedespesacusto);
+            bean.setUnidadedespesascustos(validarUnidade(unidadedespesacusto));
             bean.setValordespesascustos(valor);
             bean.setTipodespesascustos(tipodespesacusto);
             bean.setClassificacao(classificacao.toUpperCase());
@@ -208,7 +226,7 @@ public class DespesasCustosServlet extends HttpServlet {
             DespesasCustos bean = new DespesasCustos();
             bean.setIddespesascusto(Integer.parseInt(iddespesascustos));
             bean.setDespesascusto(despesascustos);
-            bean.setUnidadedespesascustos(unidadedespesacustos);
+            bean.setUnidadedespesascustos(validarUnidade(unidadedespesacustos));
             bean.setValordespesascustos(valor);
             bean.setTipodespesascustos(tipodespesacustos);
             bean.setClassificacao(classificacao.toUpperCase());
@@ -242,10 +260,36 @@ public class DespesasCustosServlet extends HttpServlet {
                 return;
             }
 
-            DespesasCustos bean = new DespesasCustos();
-            bean.setIddespesascusto(Integer.parseInt(id));
+            int idDespesa;
+            try {
+                idDespesa = Integer.parseInt(id.trim());
+            } catch (NumberFormatException e) {
+                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "ID inválido.", "page");
+                return;
+            }
 
-            despesasCustosDAO.delete(bean);
+            // E2E bug 15: em uso no Diário de Campo (FK RESTRICT) ⇒ 400 com aviso, não 500.
+            int usos = despesasCustosDAO.contarUsoNoDiario(idDespesa);
+            if (usos > 0) {
+                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
+                        "Esta despesa está em uso em " + usos + " lançamento(s) do Diário de Campo e não pode ser excluída.",
+                        "page");
+                return;
+            }
+
+            DespesasCustos bean = new DespesasCustos();
+            bean.setIddespesascusto(idDespesa);
+
+            try {
+                despesasCustosDAO.delete(bean);
+            } catch (SQLException e) {
+                if ("23503".equals(e.getSQLState())) {   // outra referência criada entre a checagem e o DELETE
+                    writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
+                            "Esta despesa está em uso e não pode ser excluída.", "page");
+                    return;
+                }
+                throw e;
+            }
 
             writeJson(response, HttpServletResponse.SC_OK, true, "Excluída com sucesso!", "page");
         } catch (Exception e) {
@@ -378,8 +422,9 @@ public class DespesasCustosServlet extends HttpServlet {
     /** "3,50" / "1.234,56" (BRL) ou "3.50" (ponto decimal). Inválido → IllegalArgumentException. */
     private java.math.BigDecimal parseValor(String s) {
         if (isBlank(s)) throw new IllegalArgumentException("Informe o valor.");
-        String t = s.trim().replace("R$", "").trim();
+        String t = s.trim().replace("R$", "").replace(" ", "").trim();
         if (t.contains(",")) t = t.replace(".", "").replace(",", ".");
+        else if (t.indexOf('.') != t.lastIndexOf('.')) t = t.replace(".", "");   // "1.234.567" ⇒ milhar
         try {
             return new java.math.BigDecimal(t);
         } catch (NumberFormatException e) {

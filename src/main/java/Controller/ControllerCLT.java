@@ -31,6 +31,8 @@ import java.util.*;
 public class ControllerCLT extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
+    /** Tipo de funcionário deste perfil (vales só de CLT — bug 9). */
+    private static final String TIPO = "CLT";
 
     private FuncionarioCLTDAO  cltDAO;
     private ValeFuncionarioDAO valeDAO;
@@ -99,9 +101,16 @@ public class ControllerCLT extends HttpServlet {
             writeJson(resp, 400, false, "ID do funcionário obrigatório.");
             return;
         }
-        int id = Integer.parseInt(idStr.trim());
+        int id;
+        try { id = Integer.parseInt(idStr.trim()); }
+        catch (NumberFormatException e) { writeJson(resp, 400, false, "ID do funcionário inválido."); return; }
         if (periodo == null || periodo.isBlank()) {
             periodo = LocalDate.now().toString().substring(0, 7); // YYYY-MM
+        }
+        // Bug 25: 'undefined' (ou outro texto) estourava YearMonth.parse → 500
+        if (!PeriodoMes.valido(periodo)) {
+            writeJson(resp, 400, false, "Período inválido: use AAAA-MM.");
+            return;
         }
 
         FuncionarioCLT f = cltDAO.getCLTById(id);
@@ -194,8 +203,8 @@ public class ControllerCLT extends HttpServlet {
         int    id              = getInt(jo, "idpessoa");
         BigDecimal salario     = getBD(jo, "salariomensal");
         BigDecimal horaExtra   = getBD(jo, "valorhoraextra");
-        int    cargaHoraria    = jo.has("cargahorariadiaria")
-                                 ? jo.get("cargahorariadiaria").getAsInt() : 8;
+        int    cargaHoraria    = jo.has("cargahorariadiaria") && !jo.get("cargahorariadiaria").isJsonNull()
+                                 ? getInt(jo, "cargahorariadiaria") : 8;
         String tipoAtivStr     = getString(jo, "tipoatividaderural");
         Model.Model.TipoAtividadeRural tipoAtividade = Model.Model.TipoAtividadeRural.LAVOURA;
         if (tipoAtivStr != null) {
@@ -207,6 +216,8 @@ public class ControllerCLT extends HttpServlet {
             writeJson(resp, 400, false, "ID e salário válido são obrigatórios.");
             return;
         }
+        String erroTermos = validarTermos(salario, horaExtra, cargaHoraria);
+        if (erroTermos != null) { writeJson(resp, 400, false, erroTermos); return; }
         // Grava no VÍNCULO ativo (fonte da verdade). Permite também editar um
         // vínculo específico se "idvinculo" for informado.
         int idVinculo = getInt(jo, "idvinculo");
@@ -217,10 +228,13 @@ public class ControllerCLT extends HttpServlet {
             alvo.setCargaHorariaDiaria(cargaHoraria);
             alvo.setTipoAtividadeRural(tipoAtividade);
             vinculoDAO.atualizarTermos(alvo);
+            // Bug 29: funcionarioclt espelha o vínculo ATIVO (editar um vínculo antigo não o sobrescreve)
+            cltDAO.sincronizarComVinculoAtivo(id);
+        } else {
+            // Sem vínculo: a coluna de funcionarioclt é a única fonte
+            cltDAO.updateSalario(id, salario,
+                    horaExtra != null ? horaExtra : BigDecimal.ZERO, cargaHoraria, tipoAtividade);
         }
-        // Mantém funcionarioclt sincronizado durante a transição
-        cltDAO.updateSalario(id, salario,
-                horaExtra != null ? horaExtra : BigDecimal.ZERO, cargaHoraria, tipoAtividade);
         writeJson(resp, 200, true, "Salário atualizado com sucesso!");
     }
 
@@ -257,10 +271,14 @@ public class ControllerCLT extends HttpServlet {
         ValeFuncionario v = new ValeFuncionario();
         v.setIdFuncionario(id);
         v.setValor(valor);
-        v.setDataVale(LocalDate.parse(data));
+        try { v.setDataVale(LocalDate.parse(data)); }
+        catch (java.time.format.DateTimeParseException e) { writeJson(resp, 400, false, "Data do vale inválida."); return; }
         v.setDescricao(desc != null ? desc : "");
-        try { v.setTipoVale(TipoVale.valueOf(tipo.toUpperCase())); }
-        catch (Exception e) { v.setTipoVale(TipoVale.OUTROS); }
+        try {
+            // Bug 9: tipovale da lista fechada (antes, inválido virava OUTROS); pessoa existe e é CLT
+            v.setTipoVale(Service.ValeRegras.tipo(tipo));
+            Service.ValeRegras.conferirPessoa(valeDAO, id, TIPO);
+        } catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         valeDAO.registrar(v);
         writeJson(resp, 200, true, "Vale registrado com sucesso!");
     }
@@ -269,7 +287,9 @@ public class ControllerCLT extends HttpServlet {
             throws IOException, SQLException {
         int id = getInt(jo, "idvale");
         if (id == 0) { writeJson(resp, 400, false, "ID do vale obrigatório."); return; }
-        valeDAO.excluir(id);
+        // Bug 9: só vale de CLT e só PENDENTE (DESCONTADO não sai)
+        try { Service.ValeRegras.excluir(valeDAO, id, TIPO); }
+        catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         writeJson(resp, 200, true, "Vale excluído.");
     }
 
@@ -277,6 +297,8 @@ public class ControllerCLT extends HttpServlet {
             throws IOException, SQLException {
         int id = getInt(jo, "idvale");
         if (id == 0) { writeJson(resp, 400, false, "ID do vale obrigatório."); return; }
+        try { Service.ValeRegras.conferirVale(valeDAO, id, TIPO); }
+        catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         valeDAO.marcarDescontado(id);
         writeJson(resp, 200, true, "Vale marcado como descontado.");
     }
@@ -292,9 +314,18 @@ public class ControllerCLT extends HttpServlet {
             writeJson(resp, 400, false, "Funcionário e data são obrigatórios.");
             return;
         }
+        LocalDate dataFalta;
+        try { dataFalta = LocalDate.parse(dataStr); }
+        catch (java.time.format.DateTimeParseException e) { writeJson(resp, 400, false, "Data da falta inválida."); return; }
+        // Bug 6: falta e ponto no mesmo dia se contradizem (id 126 ficou com 22 dias em 21 úteis + 2 faltas)
+        if (pontoDAO.buscarPorDia(id, dataFalta) != null) {
+            writeJson(resp, 400, false, "Há registro de ponto em " + dataFalta
+                    + " para este funcionário. Exclua o ponto do dia antes de lançar a falta.");
+            return;
+        }
         FaltaFuncionario f = new FaltaFuncionario();
         f.setIdFuncionario(id);
-        f.setDataFalta(LocalDate.parse(dataStr));
+        f.setDataFalta(dataFalta);
         f.setJustificada(justificada);
         f.setMotivo(motivo != null ? motivo : "");
         faltaDAO.registrar(f);
@@ -374,18 +405,83 @@ public class ControllerCLT extends HttpServlet {
             return;
         }
         String dataAdmStr = getString(jo, "dataadmissao");
-        LocalDate dataAdm = (dataAdmStr != null && !dataAdmStr.isBlank())
-                ? LocalDate.parse(dataAdmStr) : LocalDate.now();
+        LocalDate dataAdm;
+        try {
+            dataAdm = (dataAdmStr != null && !dataAdmStr.isBlank()) ? LocalDate.parse(dataAdmStr) : LocalDate.now();
+        } catch (java.time.format.DateTimeParseException e) {
+            writeJson(resp, 400, false, "Data de admissão inválida.");
+            return;
+        }
+
+        // Bug 5: antes o vínculo novo nascia com salário 0 e carga 0 (folha e custo/hora zerados).
+        // Termos: o que vier da tela; o que faltar é copiado do vínculo anterior (o mais recente).
+        Vinculo anterior = null;
+        for (Vinculo x : vinculoDAO.listarPorPessoa(idPessoa)) {   // ordem: admissão mais recente primeiro
+            if (x.getTipoFuncionario() == null || x.getTipoFuncionario() == TipoFuncionario.CLT) { anterior = x; break; }
+        }
+        if (anterior != null && anterior.getDataDesligamento() != null
+                && !dataAdm.isAfter(anterior.getDataDesligamento())) {
+            writeJson(resp, 400, false, "A readmissão deve ser depois do desligamento anterior ("
+                    + anterior.getDataDesligamento() + ").");
+            return;
+        }
+        BigDecimal salario  = getBD(jo, "salariomensal");
+        BigDecimal horaExtra = getBD(jo, "valorhoraextra");
+        Integer carga = jo.has("cargahorariadiaria") && !jo.get("cargahorariadiaria").isJsonNull()
+                ? Integer.valueOf(getInt(jo, "cargahorariadiaria")) : null;
+        String tipoAtivStr = getString(jo, "tipoatividaderural");
+        Model.Model.TipoAtividadeRural tipoAtiv = null;
+        if (tipoAtivStr != null && !tipoAtivStr.isBlank()) {
+            try { tipoAtiv = Model.Model.TipoAtividadeRural.valueOf(tipoAtivStr.trim().toUpperCase()); }
+            catch (IllegalArgumentException e) {
+                writeJson(resp, 400, false, "Tipo de atividade rural inválido: " + tipoAtivStr + ".");
+                return;
+            }
+        }
+        if (anterior != null) {
+            if (salario == null)   salario   = anterior.getSalarioMensal();
+            if (horaExtra == null) horaExtra = anterior.getValorHoraExtra();
+            if (carga == null)     carga     = anterior.getCargaHorariaDiaria();
+            if (tipoAtiv == null)  tipoAtiv  = anterior.getTipoAtividadeRural();
+        }
+        if (horaExtra == null) horaExtra = BigDecimal.ZERO;
+        if (tipoAtiv == null)  tipoAtiv  = Model.Model.TipoAtividadeRural.LAVOURA;
+        if (salario == null || salario.compareTo(BigDecimal.ZERO) <= 0 || carga == null || carga <= 0) {
+            writeJson(resp, 400, false, "Informe o salário mensal e a carga horária diária do novo vínculo"
+                    + (anterior != null ? " (o vínculo anterior também está sem esses valores)." : "."));
+            return;
+        }
+        String erroTermos = validarTermos(salario, horaExtra, carga);
+        if (erroTermos != null) { writeJson(resp, 400, false, erroTermos); return; }
+
+        String cargo = getString(jo, "cargo");
+        if ((cargo == null || cargo.isBlank()) && anterior != null) cargo = anterior.getCargo();
+
         Vinculo v = new Vinculo();
         v.setIdPessoa(idPessoa);
         v.setTipoFuncionario(TipoFuncionario.CLT);
-        v.setCargo(getString(jo, "cargo"));
+        v.setCargo(cargo);
         v.setDataAdmissao(dataAdm);
         v.setStatus("ATIVO");
+        v.setSalarioMensal(salario);
+        v.setValorHoraExtra(horaExtra);
+        v.setCargaHorariaDiaria(carga);
+        v.setTipoAtividadeRural(tipoAtiv);
         vinculoDAO.inserir(v);
+        cltDAO.sincronizarComVinculoAtivo(idPessoa);   // bug 29
         cltDAO.updateStatusEmprego(idPessoa, StatusEmprego.ATIVO);
         funcDAO.deleteFuncionario(idPessoa, true); // reativa situação
-        writeJson(resp, 200, true, "Funcionário readmitido. Novo vínculo aberto em " + dataAdm + ".");
+        writeJson(resp, 200, true, "Funcionário readmitido. Novo vínculo aberto em " + dataAdm
+                + " (salário R$ " + salario.setScale(2, RoundingMode.HALF_UP).toPlainString()
+                + ", " + carga + " h/dia).");
+    }
+
+    /** Faixas aceitas para os termos do vínculo CLT (bug 5): salário &gt; 0, hora extra ≥ 0, carga 1–12 h. */
+    private String validarTermos(BigDecimal salario, BigDecimal horaExtra, int carga) {
+        if (salario == null || salario.compareTo(BigDecimal.ZERO) <= 0) return "Salário mensal deve ser maior que zero.";
+        if (horaExtra != null && horaExtra.compareTo(BigDecimal.ZERO) < 0) return "Valor da hora extra não pode ser negativo.";
+        if (carga < 1 || carga > 12) return "Carga horária diária deve ficar entre 1 e 12 horas.";
+        return null;
     }
 
     /* ── helpers ─────────────────────────────────────────────────────────── */

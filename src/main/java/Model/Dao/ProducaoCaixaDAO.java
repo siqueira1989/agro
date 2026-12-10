@@ -69,13 +69,13 @@ public class ProducaoCaixaDAO {
     /** Lançamentos do mês (cada um com subtotal quantidade × preço). */
     public List<Map<String, Object>> listarPorMes(int idpessoa, String periodo) throws SQLException {
         String sql = "SELECT idproducao, data_producao, tipo_caixa, quantidade, preco_unitario "
-                + "FROM producao_caixa WHERE idpessoa=? AND TO_CHAR(data_producao,'YYYY-MM')=? "
+                + "FROM producao_caixa WHERE idpessoa=? AND " + PeriodoMes.filtro("data_producao") + " "
                 + "ORDER BY data_producao, tipo_caixa";
         List<Map<String, Object>> lista = new ArrayList<>();
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idpessoa);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     Map<String, Object> m = new LinkedHashMap<>();
@@ -98,11 +98,11 @@ public class ProducaoCaixaDAO {
     public int[] totalCaixas(int idpessoa, String periodo) throws SQLException {
         // retorna [totalQuantidade] via inteiro; valor vem em somarValor
         String sql = "SELECT COALESCE(SUM(quantidade),0) FROM producao_caixa "
-                + "WHERE idpessoa=? AND TO_CHAR(data_producao,'YYYY-MM')=?";
+                + "WHERE idpessoa=? AND " + PeriodoMes.filtro("data_producao");
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idpessoa);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 return new int[]{ rs.next() ? rs.getInt(1) : 0 };
             }
@@ -216,10 +216,10 @@ public class ProducaoCaixaDAO {
         try (Connection c = new PostgresConnection().getConnection()) {
             Map<Integer, List<Object[]>> embs = embalagensPorDiario(c, idpessoa);
             String sql = SQL_DIARIO_BASE
-                    + "AND TO_CHAR(COALESCE(df.data_execucao, d.data),'YYYY-MM')=? ORDER BY 5, d.numero_diario";
+                    + "AND " + PeriodoMes.filtro("COALESCE(df.data_execucao, d.data)") + " ORDER BY 5, d.numero_diario";
             try (PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setInt(1, idpessoa);
-                ps.setString(2, periodo);
+                PeriodoMes.bind(ps, 2, periodo);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         Map<String, Object> m = new LinkedHashMap<>();
@@ -277,11 +277,11 @@ public class ProducaoCaixaDAO {
 
     public BigDecimal somarValor(int idpessoa, String periodo) throws SQLException {
         String sql = "SELECT COALESCE(SUM(quantidade * preco_unitario),0) FROM producao_caixa "
-                + "WHERE idpessoa=? AND TO_CHAR(data_producao,'YYYY-MM')=?";
+                + "WHERE idpessoa=? AND " + PeriodoMes.filtro("data_producao");
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, idpessoa);
-            ps.setString(2, periodo);
+            PeriodoMes.bind(ps, 2, periodo);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO;
             }

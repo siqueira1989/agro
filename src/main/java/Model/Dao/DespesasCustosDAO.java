@@ -143,6 +143,21 @@ public class DespesasCustosDAO {
     }
 
     /**
+     * E2E 2026-12-09 (bug 15): quantos lançamentos do Diário de Campo usam a despesa.
+     * {@code diario_despesa.iddespesascusto} é ON DELETE RESTRICT (V23); acima de 0 a exclusão falharia.
+     */
+    public int contarUsoNoDiario(int iddespesascusto) throws SQLException {
+        String sql = "SELECT count(*) FROM diario_despesa WHERE iddespesascusto = ?";
+        try (Connection conexao = new PostgresConnection().getConnection();
+             PreparedStatement stmt = conexao.prepareStatement(sql)) {
+            stmt.setInt(1, iddespesascusto);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
+    /**
      * V32 — despesas de venda oferecidas no Romaneio ({@code aplica_romaneio = true}), por descrição.
      * Em {@code PERCENTUAL_VENDA}, {@code valordespesascustos} é o percentual (18 = 18%).
      */

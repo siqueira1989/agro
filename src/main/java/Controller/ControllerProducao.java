@@ -30,6 +30,8 @@ import java.util.*;
 public class ControllerProducao extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
+    /** Tipo de funcionário deste perfil (vales só de PRODUCAO — bug 9). */
+    private static final String TIPO = "PRODUCAO";
 
     private FuncionarioDAO     funcDAO;
     private ProducaoCaixaDAO   producaoDAO;
@@ -75,6 +77,7 @@ public class ControllerProducao extends HttpServlet {
         if (idStr == null || idStr.isBlank()) { writeJson(resp, 400, false, "ID obrigatório."); return; }
         int id = Integer.parseInt(idStr.trim());
         if (periodo == null || periodo.isBlank()) periodo = YearMonth.now().toString();
+        if (!PeriodoMes.valido(periodo)) { writeJson(resp, 400, false, "Período inválido: use AAAA-MM."); return; }
         int ano = Integer.parseInt(periodo.substring(0, 4));
 
         Funcionario f = funcDAO.getFuncionarioById(id);
@@ -251,13 +254,14 @@ public class ControllerProducao extends HttpServlet {
         ValeFuncionario v = new ValeFuncionario();
         v.setIdFuncionario(id);
         v.setValor(valor);
-        v.setDataVale(LocalDate.parse(data));
+        try { v.setDataVale(LocalDate.parse(data)); }
+        catch (java.time.format.DateTimeParseException e) { writeJson(resp, 400, false, "Data do vale inválida."); return; }
         v.setDescricao(getString(jo, "descricao"));
-        String tipo = getString(jo, "tipovale");
-        if (tipo != null) {
-            try { v.setTipoVale(ValeFuncionario.TipoVale.valueOf(tipo.toUpperCase())); }
-            catch (IllegalArgumentException ignored) { }
-        }
+        try {
+            // Bug 9: tipovale da lista fechada; a pessoa tem de existir e ser PRODUCAO
+            v.setTipoVale(Service.ValeRegras.tipo(getString(jo, "tipovale")));
+            Service.ValeRegras.conferirPessoa(valeDAO, id, TIPO);
+        } catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         valeDAO.registrar(v);
         writeJson(resp, 200, true, "Vale registrado.");
     }
@@ -265,13 +269,17 @@ public class ControllerProducao extends HttpServlet {
     private void handleExcluirVale(JsonObject jo, HttpServletResponse resp) throws IOException, SQLException {
         int idVale = getInt(jo, "idvale");
         if (idVale == 0) { writeJson(resp, 400, false, "ID do vale obrigatório."); return; }
-        valeDAO.excluir(idVale);
+        // Bug 9: só vale de PRODUCAO e só PENDENTE (DESCONTADO não sai)
+        try { Service.ValeRegras.excluir(valeDAO, idVale, TIPO); }
+        catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         writeJson(resp, 200, true, "Vale excluído.");
     }
 
     private void handleMarcarValeDescontado(JsonObject jo, HttpServletResponse resp) throws IOException, SQLException {
         int idVale = getInt(jo, "idvale");
         if (idVale == 0) { writeJson(resp, 400, false, "ID do vale obrigatório."); return; }
+        try { Service.ValeRegras.conferirVale(valeDAO, idVale, TIPO); }
+        catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         valeDAO.marcarDescontado(idVale);
         writeJson(resp, 200, true, "Vale marcado como descontado.");
     }

@@ -127,7 +127,7 @@
           <div class="row">
             <div class="col-6 mb-3">
               <label for="unidade"><i class="fas fa-ruler me-1 text-muted"></i>Unidade:</label>
-              <input type="text" id="unidade" name="unidade" class="form-control" maxlength="2" placeholder="Ex.: un">
+              <input type="text" id="unidade" name="unidade" class="form-control" maxlength="10" placeholder="Ex.: un, kg, diária">
             </div>
             <div class="col-6 mb-3">
               <label for="valor"><i class="fas fa-sack-dollar me-1 text-muted"></i>Valor:</label>
@@ -195,7 +195,7 @@
           <div class="row">
             <div class="col-6 mb-3">
               <label for="atualizacaoUnidade"><i class="fas fa-ruler me-1 text-muted"></i>Unidade:</label>
-              <input type="text" id="atualizacaoUnidade" name="unidadedespesacusto" class="form-control" maxlength="2">
+              <input type="text" id="atualizacaoUnidade" name="unidadedespesacusto" class="form-control" maxlength="10">
             </div>
             <div class="col-6 mb-3">
               <label for="atualizacaoValor"><i class="fas fa-sack-dollar me-1 text-muted"></i>Valor:</label>

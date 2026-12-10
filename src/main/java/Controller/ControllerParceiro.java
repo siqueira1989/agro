@@ -332,6 +332,8 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
         parceiroDao.addParceiro(parceiro);
 
         writeJson(response, HttpServletResponse.SC_OK, true, "Parceiro cadastrado com sucesso!", null);
+    } catch (IllegalArgumentException e) {
+        writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, e.getMessage(), "#alerta");
     } catch (Exception e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
             String cod = Util.LogUtil.erro(ControllerParceiro.class, "Falha tratada em ControllerParceiro.", e);
@@ -342,32 +344,40 @@ protected void doGet(HttpServletRequest request, HttpServletResponse response)
    /********************************** Update**************************************/
    private void handleUpdate(JsonObject jsonObject, HttpServletResponse response) throws IOException {
     try {
-         String cnpj=  jsonObject.get("cnpj").getAsString();
-        
-         
-        Parceiro parceiro = new Parceiro(
-            jsonObject.get("idPessoa").getAsInt(),
-            jsonObject.get("nome").getAsString(),
-            jsonObject.has("usuario") ? jsonObject.get("usuario").getAsString() : null,
-            jsonObject.has("senha") ? jsonObject.get("senha").getAsString() : null,
-            jsonObject.get("nivel").getAsString(),
-            jsonObject.get("situacao").getAsBoolean(), // ou use jsonObject.get("situacao").getAsBoolean() se enviar no JSON
-            jsonObject.get("email").getAsString(),
-            jsonObject.get("telefone").getAsString(), // telefonePessoa (adicione se enviar no JSON)
-            jsonObject.get("cep").getAsString(),
-            jsonObject.get("numero").getAsInt(),
-            jsonObject.get("complemento").getAsString(),
-            cnpj,
-            jsonObject.get("razaosocial").getAsString(),
-            jsonObject.get("inscricaoestadual").getAsString(),
-            jsonObject.has("site") && !jsonObject.get("site").isJsonNull() ? jsonObject.get("site").getAsString() : null
-        );
-        parceiro.setTipoParceiro(lerTipo(jsonObject));
-        lerEndereco(jsonObject, parceiro);
+         int id;
+         try {
+             id = Integer.parseInt(strOuVazio(jsonObject, "idPessoa"));
+         } catch (NumberFormatException e) {
+             writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "Parceiro inválido.", "#alerta");
+             return;
+         }
+         Parceiro atual = parceiroDao.getParceiroById(id);
+         if (atual == null) {
+             writeJson(response, HttpServletResponse.SC_NOT_FOUND, false, "Parceiro não encontrado.", "#alerta");
+             return;
+         }
+         String erro = validarCampos(jsonObject);
+         if (erro != null) {
+             writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, erro, "#alerta");
+             return;
+         }
+         // E2E bug 13: o CNPJ não pode ser de outro parceiro (o próprio id não conta).
+         if (parceiroDao.existeCNPJEmOutroParceiro(strOuVazio(jsonObject, "cnpj"), id)) {
+             writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
+                     "CNPJ já cadastrado em outro parceiro.", "#alerta");
+             return;
+         }
+         // situacao ausente ⇒ mantém a gravada
+         String sit = str(jsonObject, "situacao");
+         boolean situacao = sit == null ? atual.isSituacaoPessoa() : Boolean.parseBoolean(sit.trim());
+
+        Parceiro parceiro = montarParceiro(jsonObject, id, situacao);
 
         parceiroDao.updateParceiro(parceiro);
 
         writeJson(response, HttpServletResponse.SC_OK, true, "Parceiro atualizado com sucesso!", null);
+    } catch (IllegalArgumentException e) {
+        writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, e.getMessage(), "#alerta");
     } catch (Exception e) {
             // P1-15/P2-20: pilha completa no log; ao usuário vai só o código.
             String cod = Util.LogUtil.erro(ControllerParceiro.class, "Falha tratada em ControllerParceiro.", e);

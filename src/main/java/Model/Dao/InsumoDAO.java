@@ -55,6 +55,24 @@ public class InsumoDAO {
         }
     }
 
+    /**
+     * E2E 2026-12-09 (bug 21): já existe outro insumo <b>ativo</b>, fora da categoria EMBALAGEM, com o
+     * mesmo nome (sem diferenciar maiúsculas e espaços nas pontas)? Mesmo critério do índice único
+     * {@code uq_insumo_nome_ativo} (V43). {@code idIgnorar} = o próprio insumo no update (0 no create).
+     */
+    public boolean existeNomeAtivo(String nome, int idIgnorar) throws SQLException {
+        String sql = "SELECT 1 FROM insumo WHERE lower(trim(nome)) = lower(trim(?)) "
+                   + "AND situacao AND categoria <> 'EMBALAGEM' AND idinsumo <> ? LIMIT 1";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement st = c.prepareStatement(sql)) {
+            st.setString(1, nome);
+            st.setInt(2, idIgnorar);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
     /** Ativa/desativa (soft delete). */
     public void definirSituacao(int idInsumo, boolean situacao) throws SQLException {
         String sql = "UPDATE insumo SET situacao=? WHERE idinsumo=?";

@@ -74,6 +74,7 @@ Observação: romaneios ABERTO entram com a venda parcial, porque os itens sem p
 - **Alimento / Classificação:** lê `alimentoclassificacao` e `classificacao`.
 
 ## Pendências
+- [ ] Correções do teste E2E de 09/12 aguardam build, deploy e reteste do Gerente (nada copiado para o target).
 - [x] Conferência visual feita pelo Gerente Geral em 02/11 no teste integrado (navegador do app, tela visível): lista e cards, "Romaneio Cad.", MR1 com grade classificação × embalagem, despesas, caixas embaladas e resumo. Tudo ok.
 - [x] Estorno com histórico (V38): tela testada pelo Gerente no navegador do app em 02/12 (2 estornados riscados, com data, usuário e motivo; pago R$ 0,00, saldo R$ 1.000, Pendente). Dados de teste apagados: parceiro 88, embalagem 19, diário 124, lote 25 e romaneio 11.
 - [ ] Processamentos anteriores à V31 (sem `idembalagem`) não entram no saldo do romaneio.
@@ -138,3 +139,4 @@ Observação: romaneios ABERTO entram com a venda parcial, porque os itens sem p
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
 - 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)
 - 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)
+- 2026-12-10 — Desempenho do PDF (P1 do teste E2E de 09/12): `RomaneioDocumentoPdf` guarda as BaseFont num campo static (lazy, double-checked locking com volatile) e carrega os TTF da Calibri em memória (antes o OpenPDF relia o arquivo a cada subconjunto). Medido fora do Tomcat: 1º PDF ~2 s, seguintes 77–117 ms (antes 2,1 s só com o cache). XSS: a seção já escapava tudo com `rmEsc`; nada mudou no JS.

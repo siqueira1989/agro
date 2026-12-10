@@ -389,6 +389,58 @@
     </div>
 </div>
 
+<!-- Modal: Readmissão (bug 5 — o novo vínculo nasce com salário e carga) -->
+<div class="modal fade" id="modalReadmissao" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title"><i class="fas fa-user-check me-2"></i>Readmitir (novo vínculo)</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div id="alertaReadmissao" class="alert d-none"></div>
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label">Data de admissão *</label>
+                        <input type="date" class="form-control" id="readmData">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label">Cargo</label>
+                        <input type="text" class="form-control" id="readmCargo" maxlength="60">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label">Salário Mensal (R$) *</label>
+                        <input type="number" class="form-control" id="readmSalario" min="0.01" step="0.01">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label">Carga Horária Diária (h) *</label>
+                        <input type="number" class="form-control" id="readmCarga" min="1" max="12" value="8">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label">Valor Hora Extra (R$)</label>
+                        <input type="number" class="form-control" id="readmHoraExtra" min="0" step="0.01" value="0">
+                        <small class="text-muted">0 = calculado pelo salário.</small>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label">Tipo de Atividade Rural</label>
+                        <select class="form-select" id="readmTipoAtividade">
+                            <option value="LAVOURA">Lavoura (noturno 21h–05h)</option>
+                            <option value="PECUARIA">Pecuária (noturno 20h–04h)</option>
+                        </select>
+                    </div>
+                </div>
+                <small class="text-muted d-block mt-2">Valores pré-preenchidos com o último vínculo.</small>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" data-bs-dismiss="modal"><i class="fas fa-times me-1"></i>Cancelar</button>
+                <button class="btn btn-success" id="btnConfirmarReadmissao">
+                    <i class="fas fa-save me-1"></i>Readmitir
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Modal: Editar Salário -->
 <div class="modal fade" id="modalSalario" tabindex="-1">
     <div class="modal-dialog">

@@ -23,9 +23,11 @@
 - `PessoaDAO` também é usado pelo **Login** (núcleo).
 
 ## Pendências
-- [ ] —
+- [ ] Registros antigos com CPF inválido (ex.: massa de teste) não conseguem mais ser editados até corrigir o CPF.
 
 ## Histórico
+
+- 2026-12-10 (E2E 09/12, bugs 16–18/23): `ControllerFuncionario` recusa CPF com dígito inválido ou repetido (create e update), data de nascimento futura, anterior a 1900 ou idade < 14, e CLT sem salário > 0 no create (regra da tela valendo no servidor). JSON malformado → 400. Corrigido junto: comparação `Integer != Integer` do CPF em outro funcionário (falhava para id > 127). Sessão de correções do Gerente.
 - 2026-06-23 — corrigidos DIARIA→DIARISTA e insert sempre na tabela pai.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
 - 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)

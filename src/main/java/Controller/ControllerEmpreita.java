@@ -29,6 +29,8 @@ import java.util.*;
 public class ControllerEmpreita extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
+    /** Tipo de funcionário deste perfil (vales só de EMPREITA — bug 9). */
+    private static final String TIPO = "EMPREITA";
 
     private FuncionarioDAO          funcDAO;
     private LancamentoEmpreitaDAO   empreitaDAO;
@@ -75,6 +77,7 @@ public class ControllerEmpreita extends HttpServlet {
         if (idStr == null || idStr.isBlank()) { writeJson(resp, 400, false, "ID obrigatório."); return; }
         int id = Integer.parseInt(idStr.trim());
         if (periodo == null || periodo.isBlank()) periodo = YearMonth.now().toString();
+        if (!PeriodoMes.valido(periodo)) { writeJson(resp, 400, false, "Período inválido: use AAAA-MM."); return; }
 
         Funcionario f = funcDAO.getFuncionarioById(id);
         if (f == null) { writeJson(resp, 404, false, "Funcionário não encontrado."); return; }
@@ -188,13 +191,14 @@ public class ControllerEmpreita extends HttpServlet {
         ValeFuncionario v = new ValeFuncionario();
         v.setIdFuncionario(id);
         v.setValor(valor);
-        v.setDataVale(LocalDate.parse(data));
+        try { v.setDataVale(LocalDate.parse(data)); }
+        catch (java.time.format.DateTimeParseException e) { writeJson(resp, 400, false, "Data do vale inválida."); return; }
         v.setDescricao(getString(jo, "descricao"));
-        String tipo = getString(jo, "tipovale");
-        if (tipo != null) {
-            try { v.setTipoVale(ValeFuncionario.TipoVale.valueOf(tipo.toUpperCase())); }
-            catch (IllegalArgumentException ignored) { }
-        }
+        try {
+            // Bug 9: tipovale da lista fechada; a pessoa tem de existir e ser EMPREITA
+            v.setTipoVale(Service.ValeRegras.tipo(getString(jo, "tipovale")));
+            Service.ValeRegras.conferirPessoa(valeDAO, id, TIPO);
+        } catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         valeDAO.registrar(v);
         writeJson(resp, 200, true, "Vale registrado.");
     }
@@ -203,7 +207,9 @@ public class ControllerEmpreita extends HttpServlet {
             throws IOException, SQLException {
         int idVale = getInt(jo, "idvale");
         if (idVale == 0) { writeJson(resp, 400, false, "ID do vale obrigatório."); return; }
-        valeDAO.excluir(idVale);
+        // Bug 9: só vale de EMPREITA e só PENDENTE (DESCONTADO não sai)
+        try { Service.ValeRegras.excluir(valeDAO, idVale, TIPO); }
+        catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         writeJson(resp, 200, true, "Vale excluído.");
     }
 
@@ -211,6 +217,8 @@ public class ControllerEmpreita extends HttpServlet {
             throws IOException, SQLException {
         int idVale = getInt(jo, "idvale");
         if (idVale == 0) { writeJson(resp, 400, false, "ID do vale obrigatório."); return; }
+        try { Service.ValeRegras.conferirVale(valeDAO, idVale, TIPO); }
+        catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         valeDAO.marcarDescontado(idVale);
         writeJson(resp, 200, true, "Vale marcado como descontado.");
     }

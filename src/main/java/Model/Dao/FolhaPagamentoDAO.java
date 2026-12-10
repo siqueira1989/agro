@@ -28,6 +28,84 @@ public class FolhaPagamentoDAO {
         }
     }
 
+    /**
+     * P7 (teste E2E 09/12/2026): insere a folha inteira com {@code addBatch}. O id_vinculo é
+     * resolvido por subconsulta no próprio INSERT (mesma regra de {@link #resolverVinculo}),
+     * em vez de um SELECT e um INSERT por funcionário.
+     */
+    public void inserirLote(List<FolhaPagamento> lancamentos, Connection conn) throws SQLException {
+        String sql = "INSERT INTO folha_pagamento (idfuncionario, periodo, tipofuncionario, valorcalculado, id_vinculo) "
+                + "VALUES (?, ?, ?, ?, ("
+                + "SELECT id_vinculo FROM vinculo_empregaticio WHERE idpessoa=? "
+                + "AND (data_admissao IS NULL OR data_admissao <= to_date(?,'YYYY-MM-DD')) "
+                + "AND (data_desligamento IS NULL OR data_desligamento >= to_date(?,'YYYY-MM-DD')) "
+                + "ORDER BY data_admissao DESC NULLS LAST, id_vinculo DESC LIMIT 1))";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            int n = 0;
+            for (FolhaPagamento fp : lancamentos) {
+                String dia1 = fp.getPeriodo() + "-01";
+                stmt.setInt(1, fp.getIdFuncionario());
+                stmt.setString(2, fp.getPeriodo());
+                stmt.setObject(3, fp.getTipoFuncionario().name(), java.sql.Types.OTHER);
+                stmt.setBigDecimal(4, fp.getValorCalculado());
+                stmt.setInt(5, fp.getIdFuncionario());
+                stmt.setString(6, dia1);
+                stmt.setString(7, dia1);
+                stmt.addBatch();
+                if (++n % 500 == 0) stmt.executeBatch();
+            }
+            if (n % 500 != 0) stmt.executeBatch();
+        }
+    }
+
+    /**
+     * P7: base da folha de DIARISTA (diária × dias com ponto), EMPREITA (valor acordado) e
+     * PRODUCAO (valor por unidade × quantidade lançada no período) numa consulta só, agregada
+     * por pessoa — antes eram 1–2 SELECTs por funcionário. Mesmas regras do cálculo anterior.
+     */
+    public List<FolhaPagamento> calcularBaseNaoClt(String periodo) throws SQLException {
+        java.time.YearMonth ym = java.time.YearMonth.parse(periodo);
+        String sql =
+              "SELECT 'DIARISTA' AS tipo, f.idpessoa, f.nomepessoa, "
+            + "       COALESCE(MAX(d.valorpordia),0) * COUNT(p.idponto) AS valor, 1 AS ordem "
+            + "FROM funcionario f "
+            + "LEFT JOIN funcionariodiarista d ON d.idpessoa = f.idpessoa "
+            + "LEFT JOIN ponto_eletronico p ON p.idpessoa = f.idpessoa AND p.dataregistro BETWEEN ? AND ? "
+            + "WHERE f.tipofuncionario::text = 'DIARISTA' GROUP BY f.idpessoa, f.nomepessoa "
+            + "UNION ALL "
+            + "SELECT 'EMPREITA', f.idpessoa, f.nomepessoa, COALESCE(e.valorfixoacordado,0), 2 "
+            + "FROM funcionario f LEFT JOIN funcionarioempreita e ON e.idpessoa = f.idpessoa "
+            + "WHERE f.tipofuncionario::text = 'EMPREITA' "
+            + "UNION ALL "
+            + "SELECT 'PRODUCAO', f.idpessoa, f.nomepessoa, "
+            + "       COALESCE(lp.total,0) * COALESCE(pr.valorporunidade,0), 3 "
+            + "FROM funcionario f LEFT JOIN funcionarioproducao pr ON pr.idpessoa = f.idpessoa "
+            + "LEFT JOIN (SELECT idfuncionario, SUM(quantidadeproduzida) AS total FROM lancamento_producao "
+            + "           WHERE periodo = ? GROUP BY idfuncionario) lp ON lp.idfuncionario = f.idpessoa "
+            + "WHERE f.tipofuncionario::text = 'PRODUCAO' "
+            + "ORDER BY 5, 3";
+        List<FolhaPagamento> lista = new ArrayList<>();
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setDate(1, java.sql.Date.valueOf(ym.atDay(1)));
+            ps.setDate(2, java.sql.Date.valueOf(ym.atEndOfMonth()));
+            ps.setString(3, periodo);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    FolhaPagamento fp = new FolhaPagamento();
+                    fp.setIdFuncionario(rs.getInt("idpessoa"));
+                    fp.setNomeFuncionario(rs.getString("nomepessoa"));
+                    fp.setPeriodo(periodo);
+                    fp.setTipoFuncionario(Model.Model.TipoFuncionario.valueOf(rs.getString("tipo")));
+                    java.math.BigDecimal v = rs.getBigDecimal("valor");
+                    fp.setValorCalculado(v != null ? v : java.math.BigDecimal.ZERO);
+                    lista.add(fp);
+                }
+            }
+        }
+        return lista;
+    }
+
     /** Resolve o id_vinculo do período (primeiro dia do mês), na mesma conexão. */
     private Integer resolverVinculo(Connection conn, int idpessoa, String periodo) throws SQLException {
         String sql = "SELECT id_vinculo FROM vinculo_empregaticio WHERE idpessoa=? "

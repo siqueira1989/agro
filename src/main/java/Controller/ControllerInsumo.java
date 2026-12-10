@@ -99,8 +99,13 @@ public class ControllerInsumo extends HttpServlet {
         req.setCharacterEncoding(StandardCharsets.UTF_8.name());
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = req.getReader()) { String l; while ((l = r.readLine()) != null) sb.append(l); }
-        JsonObject jo = gson.fromJson(sb.toString(), JsonObject.class);
-        if (jo == null || !jo.has("acao")) { writeJson(resp, 400, false, "Ação não informada."); return; }
+        JsonObject jo;
+        try {
+            jo = gson.fromJson(sb.toString(), JsonObject.class);
+        } catch (com.google.gson.JsonParseException e) {   // E2E bug 23: JSON malformado ⇒ 400, não a pilha do Tomcat
+            writeJson(resp, 400, false, "Requisição inválida (JSON malformado)."); return;
+        }
+        if (jo == null || !jo.has("acao") || !jo.get("acao").isJsonPrimitive()) { writeJson(resp, 400, false, "Ação não informada."); return; }
         try {
             switch (jo.get("acao").getAsString().toLowerCase()) {
                 case "create" -> salvar(jo, resp, false);
@@ -155,6 +160,13 @@ public class ControllerInsumo extends HttpServlet {
         if (update) {
             i.setIdInsumo(getInt(jo, "idInsumo"));
             if (i.getIdInsumo() == 0) { writeJson(resp, 400, false, "ID do insumo obrigatório."); return; }
+        }
+        // E2E bug 21: nome único entre os ativos (fora EMBALAGEM), igual ao índice uq_insumo_nome_ativo (V43)
+        if (i.isSituacao() && !CategoriaInsumo.EMBALAGEM.name().equals(i.getCategoria())
+                && insumoDAO.existeNomeAtivo(i.getNome(), update ? i.getIdInsumo() : 0)) {
+            writeJson(resp, 400, false, "Já existe um insumo ativo com este nome."); return;
+        }
+        if (update) {
             insumoDAO.atualizar(i);
             writeJson(resp, 200, true, "Insumo atualizado com sucesso!");
         } else {
@@ -167,6 +179,14 @@ public class ControllerInsumo extends HttpServlet {
         int id = getInt(jo, "idInsumo");
         if (id == 0) { writeJson(resp, 400, false, "ID do insumo obrigatório."); return; }
         boolean novaSituacao = jo.has("situacao") && !jo.get("situacao").getAsBoolean();
+        if (novaSituacao) {   // E2E bug 21: reativar não pode duplicar o nome de outro insumo ativo
+            Insumo ins = insumoDAO.buscarPorId(id);
+            if (ins != null && !CategoriaInsumo.EMBALAGEM.name().equals(ins.getCategoria())
+                    && insumoDAO.existeNomeAtivo(ins.getNome(), id)) {
+                writeJson(resp, 400, false, "Já existe outro insumo ativo com este nome."
+                        + " Renomeie antes de ativar."); return;
+            }
+        }
         insumoDAO.definirSituacao(id, novaSituacao);
         writeJson(resp, 200, true, novaSituacao ? "Insumo ativado." : "Insumo desativado.");
     }

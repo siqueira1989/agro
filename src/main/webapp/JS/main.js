@@ -2158,7 +2158,7 @@ $(document).ready(function () {
             mostrarAlerta('Selecione a classificação (Fixo ou Variável).', 'danger', '#alertModalCadastro');
             return;
         }
-        if (despesa.length > 50 || unidade.length > 2 || tipo.length > 20) {
+        if (despesa.length > 50 || unidade.length > 10 || tipo.length > 20) {   // E2E bug 14: unidade até 10 (V43)
             mostrarAlerta('Limite de caracteres excedido.', 'warning', '#alertModalCadastro', 4000);
             return;
         }
@@ -2205,6 +2205,14 @@ $(document).ready(function () {
         let classificacao = $('#atualizacaoClassificacao').val();
         if (!despesa || !unidade || !valor || !tipo) {
             ExibirAlerta('Erro', 'Todos os campos são obrigatórios.');
+            return;
+        }
+        if (unidade.length > 10) {   // E2E bug 14: unidade até 10 (V43)
+            ExibirAlerta('Erro', 'Unidade muito longa (máx. 10 caracteres).');
+            return;
+        }
+        if (/^\s*-/.test(valor)) {   // E2E bug 15
+            ExibirAlerta('Erro', 'O valor não pode ser negativo.');
             return;
         }
         if (!classificacao) {
@@ -2488,16 +2496,16 @@ function CarregarFuncionarios() {
                     data: dadosFuncionarios,
                     columns: [
                         { data: 'idPessoa' },
-                        { data: 'nomePessoa' },
-                        { data: 'cpfPf',  defaultContent: '-' },
-                        { data: 'cargo',  defaultContent: '-' },
+                        { data: 'nomePessoa', render: $.fn.dataTable.render.text() },
+                        { data: 'cpfPf',  defaultContent: '-', render: $.fn.dataTable.render.text() },
+                        { data: 'cargo',  defaultContent: '-', render: $.fn.dataTable.render.text() },
                         { data: 'tipoFuncionario', defaultContent: '-',
                           render: function (v, tp, row) {
                               // V40 (módulo CLT): selo da escala 5x2 ao lado do tipo CLT
                               return labelTipo(v) + (tp === 'display' && v === 'CLT'
                                   ? ' <span class="badge text-bg-warning selo-escala-clt" data-id="' + row.idPessoa + '">SEM ESCALA</span>' : '');
                           } },
-                        { data: 'emailPessoa', defaultContent: '-' },
+                        { data: 'emailPessoa', defaultContent: '-', render: $.fn.dataTable.render.text() },
                         { data: 'situacaoPessoa', defaultContent: false,
                           render: function (v) {
                               return v ? '<span class="badge text-bg-success">Ativo</span>'
@@ -2541,6 +2549,13 @@ function preencherSelosEscalaCLT() {
     });
 }
 
+/** Texto do banco dentro de onclick="f('...')": escapa para string JS e depois para atributo HTML. Usado em: Colaboradores.jsp */
+function escAttrJs(s) {
+    return String(s == null ? '' : s)
+        .replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ')
+        .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 /** Converte o código interno do tipo de funcionário para rótulo legível na tabela. Usado em: Colaboradores.jsp */
 function labelTipo(v) {
     const map = { CLT: 'CLT', DIARIA: 'Diária', EMPREITA: 'Empreita', PRODUCAO: 'Produção' };
@@ -2552,7 +2567,7 @@ function botoesAcaoColaborador(row) {
     const ativo = row.situacaoPessoa;
     const id    = row.idPessoa;
     const tipo  = row.tipoFuncionario || '';
-    const nome  = (row.nomePessoa || '').replace(/'/g, "\\'");
+    const nome  = escAttrJs(row.nomePessoa);   // XSS: nome vai dentro de onclick="...('nome')"
     var btnEditar = '<a href="' + CTX + '/view/admin/ColaboCadastro.jsp?id=' + id + '"'
         + ' class="btn-acao btn-acao-editar" title="Editar"><i class="fas fa-pen-to-square"></i></a>';
     var btnSit = '<button class="btn-acao ' + (ativo ? 'btn-acao-desativar' : 'btn-acao-ativar') + '"'
@@ -2859,7 +2874,7 @@ function postDiarista(payload, onOk, alertaSel) {
             if (r.ok) { if (r.msg) mostrarAlerta(r.msg, 'success', '#alerta', 3000); if (onOk) onOk(); }
             else mostrarAlerta(r.msg || 'Falha na operação.', 'danger', alertaSel || '#alerta', 4000);
         },
-        error: function () { mostrarAlerta('Erro de conexão.', 'danger', alertaSel || '#alerta', 4000); }
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro de conexão.'), 'danger', alertaSel || '#alerta', 6000); }
     });
 }
 
@@ -2948,7 +2963,7 @@ function renderTabelaEmpreita(lancs) {
     lancs.forEach(function (l) {
         tbody.append('<tr>'
             + '<td>' + formatDataBR(l.dataEmpreita) + '</td>'
-            + '<td>' + (l.descricao || '-') + '</td>'
+            + '<td>' + escHtmlPg(l.descricao || '-') + '</td>'
             + '<td class="text-end fw-bold">' + formatBRL(l.valor) + '</td>'
             + '<td class="text-end text-nowrap">'
             + '<button class="btn-acao btn-acao-editar" title="Editar" '
@@ -3062,7 +3077,7 @@ function postEmpreita(payload, onOk, alertaSel) {
             if (r.ok) { if (r.msg) mostrarAlerta(r.msg, 'success', '#alerta', 3000); if (onOk) onOk(); }
             else mostrarAlerta(r.msg || 'Falha na operação.', 'danger', alertaSel || '#alerta', 4000);
         },
-        error: function () { mostrarAlerta('Erro de conexão.', 'danger', alertaSel || '#alerta', 4000); }
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro de conexão.'), 'danger', alertaSel || '#alerta', 6000); }
     });
 }
 
@@ -3379,7 +3394,7 @@ function postProducao(payload, onOk, alertaSel) {
             }
             else mostrarAlerta(r.msg || 'Falha na operação.', 'danger', alertaSel || '#alerta', 4000);
         },
-        error: function () { mostrarAlerta('Erro de conexão.', 'danger', alertaSel || '#alerta', 4000); }
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro de conexão.'), 'danger', alertaSel || '#alerta', 6000); }
     });
 }
 
@@ -3417,7 +3432,7 @@ function abrirModalPagamento() {
     bootstrap.Modal.getOrCreateInstance(document.getElementById('modalPagamento')).show();
 }
 
-function salvarPagamento() {
+function salvarPagamento(adiantamento) {
     var ctx = window.__pgCtx || {};
     var valor = parseBRL($('#pgValor').val());
     var forma = $('#pgForma').val();
@@ -3432,6 +3447,7 @@ function salvarPagamento() {
         valor: valor, forma: forma, datapagamento: $('#pgData').val(), observacao: $('#pgObs').val(),
         banco: $('#pgBanco').val(), agencia: $('#pgAgencia').val(), conta: $('#pgConta').val(),
         chavepix: $('#pgChavePix').val() };
+    if (adiantamento === true) payload.adiantamento = true;   // bug 8: só com confirmação explícita
     $.ajax({
         url: AGRO_CTX + '/ControllerPagamento', method: 'POST',
         contentType: 'application/json; charset=utf-8', data: JSON.stringify(payload), dataType: 'json',
@@ -3439,7 +3455,16 @@ function salvarPagamento() {
             if (r.ok) { $('#modalPagamento').modal('hide'); mostrarAlerta(r.msg, 'success', '#alerta', 3000); carregarPagamentos(); }
             else mostrarAlerta(r.msg, 'danger', '#alertaPagamento', 4000);
         },
-        error: function () { mostrarAlerta('Erro de conexão.', 'danger', '#alertaPagamento', 4000); }
+        error: function (xhr) {
+            var r = xhr.responseJSON || {};
+            // Bug 8 (E2E 09/12): acima de líquido − já pago o servidor responde 409; só grava como adiantamento confirmado
+            if (r.requerAdiantamento) {
+                if (confirm(r.msg + '\n\nRegistrar este valor como ADIANTAMENTO?')) salvarPagamento(true);
+                else mostrarAlerta(r.msg, 'warning', '#alertaPagamento', 8000);
+                return;
+            }
+            mostrarAlerta(r.msg || 'Erro de conexão.', 'danger', '#alertaPagamento', 6000);
+        }
     });
 }
 
@@ -3511,6 +3536,7 @@ function initPerfilCLT() {
     // mudou data/horário: os alertas precisam ser reavaliados pelo servidor
     $('#pontoData, #pontoEntrada1, #pontoSaida1, #pontoEntrada2, #pontoSaida2').on('change', function () {
         window.__pontoConfirmar = false;
+        window.__pontoNoturno = false;
         $('#blocoConfirmarPonto').addClass('d-none').empty();
         $('#btnSalvarPonto').html('<i class="fas fa-save me-1"></i>Salvar');
     });
@@ -3546,11 +3572,19 @@ function initPerfilCLT() {
 }
 
 function carregarPerfilCLT(idFuncionario, periodo) {
+    // Bug 25 (E2E 09/12): nunca chamar o perfil sem id ou com período vazio/'undefined'
+    if (!idFuncionario) return;
+    if (!/^\d{4}-\d{2}$/.test(periodo || '')) {
+        var h = new Date();
+        periodo = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0');
+        $('#inputPeriodo').val(periodo);
+    }
     $.ajax({
         url: AGRO_CTX + '/ControllerCLT?acao=perfil&id=' + idFuncionario + '&periodo=' + periodo,
         method: 'GET',
         dataType: 'json',
         success: function (data) {
+            window.__vinculosCLT = data.vinculos || [];   // bug 5: pré-preenche o modal de readmissão
             renderHeaderCLT(data);
             renderCardsCLT(data);
             renderTabelaPonto(data.pontos || []);
@@ -3684,7 +3718,7 @@ function renderTabelaFaltas(faltas) {
         tbody.append('<tr>'
             + '<td>' + formatDataBR(f.dataFalta) + '</td>'
             + '<td>' + tipo + '</td>'
-            + '<td>' + (f.motivo || '-') + '</td>'
+            + '<td>' + escHtmlPg(f.motivo || '-') + '</td>'
             + '<td><button class="btn-acao btn-acao-excluir" title="Excluir" '
             + 'onclick="excluirFaltaCLT(' + f.idFalta + ')"><i class="fas fa-trash-can"></i></button></td>'
             + '</tr>');
@@ -3763,7 +3797,9 @@ function salvarPontoCLT(idFuncionario) {
         observacao: $('#pontoObs').val(),
         // V40: dia de folga da escala exige motivo; alertas (6º dia, teto semanal, intra/interjornada) exigem confirmação
         motivo_folga: $('#pontoMotivo').val() || null,
-        confirmar: !!window.__pontoConfirmar
+        confirmar: !!window.__pontoConfirmar,
+        // Bug 26: virada de dia (saída < entrada) só com confirmação explícita
+        noturno: !!window.__pontoNoturno
     };
     if (editId) payload.idponto = editId;
 
@@ -3788,6 +3824,13 @@ function salvarPontoCLT(idFuncionario) {
                 $('#msgMotivoFolga').text(r.msg);
                 $('#blocoMotivoFolga').removeClass('d-none');
                 $('#alertaPonto').addClass('d-none');
+            } else if (r.requerNoturno) {
+                if (confirm(r.msg + '\n\nConfirmar jornada noturna (passa da meia-noite)?')) {
+                    window.__pontoNoturno = true;
+                    salvarPontoCLT(idFuncionario);
+                } else {
+                    mostrarAlerta(r.msg, 'warning', '#alertaPonto', 6000);
+                }
             } else if (r.requerConfirmacao) {
                 var li = (r.avisos || []).map(function (a) { return '<li>' + $('<div>').text(a.msg).html() + '</li>'; }).join('');
                 $('#blocoConfirmarPonto').html('<strong>Atenção:</strong><ul class="mb-1">' + li + '</ul>Clique em <em>Confirmar e salvar</em> para gravar assim mesmo.').removeClass('d-none');
@@ -3803,6 +3846,7 @@ function salvarPontoCLT(idFuncionario) {
 /** Limpa o estado de motivo/confirmação do modal de ponto (novo lançamento ou campo alterado). */
 function resetAvisosPontoCLT() {
     window.__pontoConfirmar = false;
+    window.__pontoNoturno = false;
     $('#blocoConfirmarPonto').addClass('d-none').empty();
     $('#blocoMotivoFolga').addClass('d-none');
     $('#pontoMotivo').val('');
@@ -3885,7 +3929,7 @@ function salvarFaltaCLT(idFuncionario) {
                 mostrarAlerta(r.msg, 'danger', '#alertaFalta', 4000);
             }
         },
-        error: function () { mostrarAlerta('Erro ao registrar falta.', 'danger', '#alertaFalta', 4000); }
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro ao registrar falta.'), 'danger', '#alertaFalta', 6000); }
     });
 }
 
@@ -3924,7 +3968,7 @@ function salvarValeCLT(idFuncionario) {
                 mostrarAlerta(r.msg, 'danger', '#alertaVale', 4000);
             }
         },
-        error: function () { mostrarAlerta('Erro ao registrar vale.', 'danger', '#alertaVale', 4000); }
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro ao registrar vale.'), 'danger', '#alertaVale', 6000); }
     });
 }
 
@@ -3937,7 +3981,8 @@ function excluirValeCLT(idVale) {
         success: function (r) {
             if (r.ok) carregarPerfilCLT(window.__idCLT, $('#inputPeriodo').val());
             else mostrarAlerta(r.msg, 'danger', '#alerta', 4000);
-        }
+        },
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro ao excluir vale.'), 'danger', '#alerta', 6000); }
     });
 }
 
@@ -3950,7 +3995,8 @@ function marcarValeDescontadoCLT(idVale) {
         success: function (r) {
             if (r.ok) carregarPerfilCLT(window.__idCLT, $('#inputPeriodo').val());
             else mostrarAlerta(r.msg, 'danger', '#alerta', 4000);
-        }
+        },
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro ao marcar vale.'), 'danger', '#alerta', 6000); }
     });
 }
 
@@ -3979,7 +4025,7 @@ function salvarSalarioCLT(idFuncionario) {
                 mostrarAlerta(r.msg, 'danger', '#alertaSalario', 4000);
             }
         },
-        error: function () { mostrarAlerta('Erro ao atualizar salário.', 'danger', '#alertaSalario', 4000); }
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro ao atualizar salário.'), 'danger', '#alertaSalario', 6000); }
     });
 }
 
@@ -4003,23 +4049,42 @@ function desligarVinculoCLT(idFuncionario) {
     });
 }
 
+/** Bug 5 (E2E 09/12): readmissão por modal com salário, carga e hora extra (pré-preenchidos do último vínculo). */
 function readmitirVinculoCLT(idFuncionario) {
-    var data = prompt('Data de admissão do novo vínculo (dd/mm/aaaa):', '');
-    if (data === null) return;
-    var iso = converterDataParaISO((data || '').trim());
-    var cargo = prompt('Cargo no novo vínculo:', $('#cargoMatricula').text().split(' · ')[0] || '') || '';
+    var ult = (window.__vinculosCLT || [])[0] || {};
+    $('#readmData').val(new Date().toISOString().substring(0, 10));
+    $('#readmCargo').val(ult.cargo || $('#cargoMatricula').text().split(' · ')[0] || '');
+    $('#readmSalario').val(ult.salarioMensal > 0 ? ult.salarioMensal : '');
+    $('#readmCarga').val(ult.cargaHorariaDiaria > 0 ? ult.cargaHorariaDiaria : 8);
+    $('#readmHoraExtra').val(ult.valorHoraExtra != null ? ult.valorHoraExtra : 0);
+    $('#readmTipoAtividade').val(ult.tipoAtividadeRural || 'LAVOURA');
+    $('#alertaReadmissao').addClass('d-none');
+    $('#btnConfirmarReadmissao').off('click').on('click', function () { confirmarReadmissaoCLT(idFuncionario); });
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalReadmissao')).show();
+}
+
+function confirmarReadmissaoCLT(idFuncionario) {
+    var salario = parseFloat($('#readmSalario').val());
+    var carga = parseInt($('#readmCarga').val());
+    if (!$('#readmData').val()) { mostrarAlerta('Informe a data de admissão.', 'warning', '#alertaReadmissao', 3000); return; }
+    if (!salario || salario <= 0) { mostrarAlerta('Informe o salário mensal.', 'warning', '#alertaReadmissao', 3000); return; }
+    if (!carga || carga < 1 || carga > 12) { mostrarAlerta('Carga horária diária entre 1 e 12 horas.', 'warning', '#alertaReadmissao', 3000); return; }
     $.ajax({
         url: AGRO_CTX + '/ControllerCLT',
         method: 'POST', contentType: 'application/json; charset=utf-8',
         data: JSON.stringify({ acao: 'readmitir', idpessoa: parseInt(idFuncionario),
-                               dataadmissao: iso, cargo: cargo }),
+                               dataadmissao: $('#readmData').val(), cargo: $('#readmCargo').val(),
+                               salariomensal: salario, cargahorariadiaria: carga,
+                               valorhoraextra: parseFloat($('#readmHoraExtra').val()) || 0,
+                               tipoatividaderural: $('#readmTipoAtividade').val() || 'LAVOURA' }),
         dataType: 'json',
         success: function (r) {
-            if (r.ok) { mostrarAlerta(r.msg, 'success', '#alerta', 4000);
+            if (r.ok) { $('#modalReadmissao').modal('hide');
+                        mostrarAlerta(r.msg, 'success', '#alerta', 4000);
                         carregarPerfilCLT(idFuncionario, $('#inputPeriodo').val()); }
-            else mostrarAlerta(r.msg, 'danger', '#alerta', 5000);
+            else mostrarAlerta(r.msg, 'danger', '#alertaReadmissao', 5000);
         },
-        error: function () { mostrarAlerta('Erro ao readmitir.', 'danger', '#alerta', 5000); }
+        error: function (xhr) { mostrarAlerta(msgErroXhr(xhr, 'Erro ao readmitir.'), 'danger', '#alertaReadmissao', 6000); }
     });
 }
 
@@ -4067,6 +4132,11 @@ function calcularFechamentoCLT(idFuncionario, periodo) {
 }
 
 /* helpers de formatação usados no módulo CLT */
+/** Mensagem de erro do servidor (400/404/409 trazem {ok:false,msg}); senão o texto padrão. */
+function msgErroXhr(xhr, padrao) {
+    var r = (xhr && xhr.responseJSON) || {};
+    return r.msg || padrao || 'Erro de conexão.';
+}
 function formatBRL(v) {
     if (v == null) return 'R$ 0,00';
     return 'R$ ' + parseFloat(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -4099,11 +4169,21 @@ function diasUteisDoMes(periodo) {
 /** Lê um parâmetro da query string da URL. */
 function apGetParam(nome) { return new URLSearchParams(window.location.search).get(nome); }
 
+/** XSS (E2E 09/12): escapa texto do banco antes de montar HTML. */
+function apEsc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+/** Texto do banco dentro de string JS '...' num atributo onclick: escapa para JS e depois para HTML. */
+function apJsAttr(v) {
+    return apEsc(String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' '));
+}
+
 /** Cache dos alimentos (tipo de planta) para os selects de quadra. */
 if (typeof apAlimentosCache === 'undefined') { var apAlimentosCache = []; }
 function apOptionsAlimento() {
     var s = '<option value="">Selecione</option>';
-    apAlimentosCache.forEach(function (a) { s += '<option value="' + a.id + '">' + a.nome + '</option>'; });
+    apAlimentosCache.forEach(function (a) { s += '<option value="' + Number(a.id) + '">' + apEsc(a.nome) + '</option>'; });
     return s;
 }
 
@@ -4129,14 +4209,15 @@ function apCarregarLista() {
         tabela.clear();  // limpa só quando os dados chegam (sem flash de tabela vazia)
         dados.forEach(function (a) {
             var badge = a.situacao ? '<span class="badge bg-success">Ativa</span>' : '<span class="badge bg-secondary">Inativa</span>';
-            var nome = (a.PropriedadeAreaProducao || '').replace(/'/g, "\\'");
+            var nome = apJsAttr(a.PropriedadeAreaProducao || '');   // E2E 09/12: escapado p/ JS + HTML
+            var idA = Number(a.idAreaProducao);
             var acoes =
-                '<a class="btn-acao btn-acao-editar" title="Atualizar" href="' + CTX + '/view/admin/AtualizarAreaProducao.jsp?id=' + a.idAreaProducao + '"><i class="fas fa-pen-to-square"></i></a> ' +
-                '<button class="btn-acao ' + (a.situacao ? 'btn-acao-desativar' : 'btn-acao-ativar') + '" title="' + (a.situacao ? 'Desativar' : 'Ativar') + '" onclick="apAbrirDesativar(' + a.idAreaProducao + ',' + a.situacao + ',\'' + nome + '\')"><i class="fas ' + (a.situacao ? 'fa-ban' : 'fa-circle-check') + '"></i></button> ' +
-                '<a class="btn-acao" title="Área (detalhe)" href="' + CTX + '/view/admin/DetalheAreaProducao.jsp?id=' + a.idAreaProducao + '"><i class="fas fa-map-location-dot"></i></a>';
+                '<a class="btn-acao btn-acao-editar" title="Atualizar" href="' + CTX + '/view/admin/AtualizarAreaProducao.jsp?id=' + idA + '"><i class="fas fa-pen-to-square"></i></a> ' +
+                '<button class="btn-acao ' + (a.situacao ? 'btn-acao-desativar' : 'btn-acao-ativar') + '" title="' + (a.situacao ? 'Desativar' : 'Ativar') + '" onclick="apAbrirDesativar(' + idA + ',' + !!a.situacao + ',\'' + nome + '\')"><i class="fas ' + (a.situacao ? 'fa-ban' : 'fa-circle-check') + '"></i></button> ' +
+                '<a class="btn-acao" title="Área (detalhe)" href="' + CTX + '/view/admin/DetalheAreaProducao.jsp?id=' + idA + '"><i class="fas fa-map-location-dot"></i></a>';
             tabela.row.add([
-                a.PropriedadeAreaProducao, a.ProprietarioAreaProducao, a.SiglasAreaProducao,
-                a.QuantidadeTotalPlantasAreaProducao, badge, a.cep || '', acoes
+                apEsc(a.PropriedadeAreaProducao), apEsc(a.ProprietarioAreaProducao), apEsc(a.SiglasAreaProducao),
+                apEsc(a.QuantidadeTotalPlantasAreaProducao), badge, apEsc(a.cep || ''), acoes
             ]).draw(false);
         });
     });
@@ -4299,7 +4380,7 @@ $(document).ready(function () {
 function apCarregarAlimentos($sel) {
     $.getJSON(AGRO_CTX + '/ControllerAreaProducao?alimentos=1', function (lista) {
         $sel.find('option:not(:first)').remove();
-        lista.forEach(function (a) { $sel.append('<option value="' + a.id + '">' + a.nome + '</option>'); });
+        lista.forEach(function (a) { $sel.append('<option value="' + Number(a.id) + '">' + apEsc(a.nome) + '</option>'); });
     });
 }
 function apCarregarQuadrasEdit(id) {
@@ -4311,11 +4392,11 @@ function apCarregarQuadrasEdit(id) {
         lista.forEach(function (q) {
             var badge = q.ativa ? '<span class="badge bg-success">Ativa</span>' : '<span class="badge bg-secondary">Inativa</span>';
             var acao = q.ativa
-                ? '<button class="btn btn-sm btn-outline-danger" onclick="apDesativarQuadra(' + q.idQuadra + ')"><i class="fas fa-ban me-1"></i>Desativar</button>'
-                : '<button class="btn btn-sm btn-outline-success" onclick="apAtivarQuadra(' + q.idQuadra + ')"><i class="fas fa-circle-check me-1"></i>Reativar</button>';
-            $b.append('<tr class="' + (q.ativa ? '' : 'table-light text-muted') + '"><td>' + q.nomeQuadra +
-                '</td><td class="text-end">' + q.numeroPlantas + '</td><td class="text-end">' + (Number(q.areaHa || 0).toLocaleString('pt-BR')) +
-                '</td><td>' + (q.alimentoNome || '—') + '</td><td>' + badge + '</td><td class="text-center">' + acao + '</td></tr>');
+                ? '<button class="btn btn-sm btn-outline-danger" onclick="apDesativarQuadra(' + Number(q.idQuadra) + ')"><i class="fas fa-ban me-1"></i>Desativar</button>'
+                : '<button class="btn btn-sm btn-outline-success" onclick="apAtivarQuadra(' + Number(q.idQuadra) + ')"><i class="fas fa-circle-check me-1"></i>Reativar</button>';
+            $b.append('<tr class="' + (q.ativa ? '' : 'table-light text-muted') + '"><td>' + apEsc(q.nomeQuadra) +
+                '</td><td class="text-end">' + apEsc(q.numeroPlantas) + '</td><td class="text-end">' + (Number(q.areaHa || 0).toLocaleString('pt-BR')) +
+                '</td><td>' + apEsc(q.alimentoNome || '—') + '</td><td>' + badge + '</td><td class="text-center">' + acao + '</td></tr>');
         });
     });
 }
@@ -4405,7 +4486,7 @@ $(document).ready(function () {
         var $b = $('#detQuadrasBody').empty();
         if (!lista.length) { $b.append('<tr><td colspan="4" class="text-center text-muted py-2">Sem quadras.</td></tr>'); return; }
         lista.forEach(function (q) {
-            $b.append('<tr><td>' + q.nomeQuadra + '</td><td class="text-end">' + q.numeroPlantas + '</td><td>' + (q.alimentoNome || '—') + '</td><td>' +
+            $b.append('<tr><td>' + apEsc(q.nomeQuadra) + '</td><td class="text-end">' + apEsc(q.numeroPlantas) + '</td><td>' + apEsc(q.alimentoNome || '—') + '</td><td>' +
                 (q.ativa ? '<span class="badge bg-success">Ativa</span>' : '<span class="badge bg-secondary">Inativa</span>') + '</td></tr>');
         });
     });
@@ -4486,7 +4567,7 @@ function dcAtualizarResponsavel() {
         var id = $sel.val(); if (!id || vistos[id]) return;
         vistos[id] = true;
         var nome = $sel.find(':selected').text() || ('#' + id);
-        opts += '<option value="' + id + '">' + nome + '</option>';
+        opts += '<option value="' + dcHtml(id) + '">' + dcHtml(nome) + '</option>';   // E2E 09/12: escapado
     });
     $('#dcResponsavel').html(opts);
     if (atual && vistos[atual]) $('#dcResponsavel').val(atual);
@@ -4562,7 +4643,7 @@ function dcMontarOptFunc(fs) {
     var opt = '<option value="">Selecione</option>';
     fs.forEach(function (f) {
         var rot = f.tipo === 'PRODUCAO' ? 'Produção' + (f.cargo ? ' – ' + f.cargo : '') : f.tipo;
-        opt += '<option value="' + f.idPessoa + '" data-tipo="' + f.tipo + '" data-ref="' + (f.custoRef || 0) + '" data-refextra="' + (f.custoRefExtra || 0) +
+        opt += '<option value="' + Number(f.idPessoa) + '" data-tipo="' + dcHtml(f.tipo) + '" data-ref="' + dcHtml(f.custoRef || 0) + '" data-refextra="' + dcHtml(f.custoRefExtra || 0) +
             '" data-cargo="' + dcHtml(f.cargo || '') + '">' + dcHtml(f.nome) + ' (' + dcHtml(rot) + ')</option>';
     });
     return opt;
@@ -4702,7 +4783,7 @@ function dcInit(areaId) {
 
     dcTalhaoPromise = $.getJSON(AGRO_CTX + '/ControllerAreaProducao?quadras=' + areaId, function (qs) {
         dcCacheTalhao = qs; dcOptTalhao = '';
-        qs.forEach(function (q) { dcOptTalhao += '<option value="' + q.idQuadra + '">' + q.nomeQuadra + '</option>'; });
+        qs.forEach(function (q) { dcOptTalhao += '<option value="' + Number(q.idQuadra) + '">' + dcHtml(q.nomeQuadra) + '</option>'; });
         $('#dcTalhao').html(dcOptTalhao || '<option value="">(sem talhões)</option>');
     });
     $.getJSON(AGRO_CTX + '/ControllerAreaProducao?alimentos=1', function (as) {
@@ -4715,7 +4796,7 @@ function dcInit(areaId) {
     });
     dcDespPromise = $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?despesascatalogo=1', function (ds) {
         dcCacheDesp = ds; dcOptDesp = '<option value="">Selecione</option>';
-        ds.forEach(function (x) { dcOptDesp += '<option value="' + x.idDespesaCusto + '" data-classificacao="' + x.classificacao + '" data-ref="' + (x.valorRef || 0) + '">' + x.nome + '</option>'; });
+        ds.forEach(function (x) { dcOptDesp += '<option value="' + Number(x.idDespesaCusto) + '" data-classificacao="' + dcHtml(x.classificacao) + '" data-ref="' + dcHtml(x.valorRef || 0) + '">' + dcHtml(x.nome) + '</option>'; });
     });
     $.getJSON(AGRO_CTX + '/ControllerInsumo', function (is) { dcCacheIns = is.filter(function (i) { return i.situacao; }); });
     $.getJSON(AGRO_CTX + '/ControllerMaquina?ativas=true', function (ms) { dcCacheMaq = ms; });
@@ -4831,7 +4912,7 @@ function dcInit(areaId) {
 function dcCarregarTipos() {
     dcTiposPromise = $.getJSON(AGRO_CTX + '/ControllerDiarioCampo?tiposatividade=1', function (ts) {
         dcCacheTipos = ts; dcOptTipo = '';
-        ts.forEach(function (t) { dcOptTipo += '<option value="' + t.idTipo + '">' + t.nome + '</option>'; });
+        ts.forEach(function (t) { dcOptTipo += '<option value="' + Number(t.idTipo) + '">' + dcHtml(t.nome) + '</option>'; });
         $('#dcTipo').html(dcOptTipo);
     });
 }
@@ -4862,7 +4943,7 @@ function dcResolverSafra() {
         if (r && r.idSafra) {
             // Safra válida só se NÃO estiver finalizada (finalizada bloqueia lançamento).
             dcSafraResolvida = (r.status !== 'FINALIZADA');
-            $('#dcSafraNome').html(r.nome + ' [' + r.status + ']' + (r.status === 'FINALIZADA' ? ' — <span class="text-danger fw-bold">FINALIZADA: bloqueia lançamento</span>' : ''));
+            $('#dcSafraNome').html(dcHtml(r.nome) + ' [' + dcHtml(r.status) + ']' + (r.status === 'FINALIZADA' ? ' — <span class="text-danger fw-bold">FINALIZADA: bloqueia lançamento</span>' : ''));
         } else {
             dcSafraResolvida = false;
             $('#dcSafraNome').html('<span class="text-danger">nenhuma safra cobre este talhão nesta data (obrigatório)</span>');
@@ -4875,8 +4956,8 @@ function dcResolverSafra() {
 function dcInsumoOptsCategoria(cat) {
     var opt = '<option value="">Selecione</option>';
     dcCacheIns.filter(function (i) { return i.categoria === cat; })
-        .forEach(function (i) { opt += '<option value="' + i.idInsumo + '" data-preco="' + (i.precoMedio || 0) + '" data-unidade="' + (i.unidade || '') +
-            '" data-embalagem="' + (i.pesoEmbalagem || '') + '">' + i.nome + ' (' + i.unidade + ')</option>'; });
+        .forEach(function (i) { opt += '<option value="' + Number(i.idInsumo) + '" data-preco="' + dcHtml(i.precoMedio || 0) + '" data-unidade="' + dcHtml(i.unidade || '') +
+            '" data-embalagem="' + dcHtml(i.pesoEmbalagem || '') + '">' + dcHtml(i.nome) + ' (' + dcHtml(i.unidade) + ')</option>'; });
     return opt;
 }
 
@@ -4903,11 +4984,12 @@ function dcCarregarLista() {
             if (d.status === 'CONCLUIDA') { concl++; custo += Number(d.custoTotal || 0); }
             else if (d.status === 'PLANEJADA' || d.status === 'EM_ANDAMENTO') pend++;
             if (d.status === 'PLANEJADA') planejadas.push(d);
-            var acoes = '<button class="btn-acao btn-acao-ver" title="Ver" onclick="dcVerDetalhe(' + d.idDiario + ')"><i class="fas fa-eye"></i></button>';
-            if (d.status === 'PLANEJADA') acoes += ' <button class="btn btn-sm btn-outline-success" title="Iniciar execução" onclick="dcIniciarExecucao(' + d.idDiario + ')"><i class="fas fa-play"></i></button>';
-            else if (d.status !== 'CONCLUIDA') acoes += ' <button class="btn-acao btn-acao-editar" title="Editar" onclick="dcEditar(' + d.idDiario + ')"><i class="fas fa-pen-to-square"></i></button>';
-            $b.append('<tr><td>' + (d.numeroDiario || '') + '</td><td>' + formatarData(d.data) + '</td><td>' + (d.quadraNome || '—') +
-                '</td><td>' + (d.culturaNome || '—') + '</td><td>' + (d.tipoAtividadeNome || '—') + '</td><td>' + dcBadgeStatus(d.status) +
+            var idD = Number(d.idDiario);   // E2E 09/12: ids numéricos e textos do banco escapados
+            var acoes = '<button class="btn-acao btn-acao-ver" title="Ver" onclick="dcVerDetalhe(' + idD + ')"><i class="fas fa-eye"></i></button>';
+            if (d.status === 'PLANEJADA') acoes += ' <button class="btn btn-sm btn-outline-success" title="Iniciar execução" onclick="dcIniciarExecucao(' + idD + ')"><i class="fas fa-play"></i></button>';
+            else if (d.status !== 'CONCLUIDA') acoes += ' <button class="btn-acao btn-acao-editar" title="Editar" onclick="dcEditar(' + idD + ')"><i class="fas fa-pen-to-square"></i></button>';
+            $b.append('<tr><td>' + dcHtml(d.numeroDiario || '') + '</td><td>' + formatarData(d.data) + '</td><td>' + dcHtml(d.quadraNome || '—') +
+                '</td><td>' + dcHtml(d.culturaNome || '—') + '</td><td>' + dcHtml(d.tipoAtividadeNome || '—') + '</td><td>' + dcBadgeStatus(d.status) +
                 '</td><td class="text-end">' + dcMoney(d.custoTotal) + '</td><td class="text-end">' + acoes + '</td></tr>');
         });
         $('#dcCardAtividades').text(lista.length); $('#dcCardPendentes').text(pend);
@@ -4917,9 +4999,9 @@ function dcCarregarLista() {
         if (planejadas.length > 0) {
             $badge.removeClass('d-none').text(planejadas.length);
             planejadas.forEach(function (d) {
-                $lista.append('<li><a class="dropdown-item small" href="#" onclick="dcVerDetalhe(' + d.idDiario + ');return false;">' +
-                    '<i class="fas fa-calendar-check me-1 text-warning"></i>' + (d.tipoAtividadeNome || 'Atividade') +
-                    ' — ' + (d.quadraNome || '') + ' <span class="text-muted">(' + formatarData(d.dataPrevista || d.data) + ')</span></a></li>');
+                $lista.append('<li><a class="dropdown-item small" href="#" onclick="dcVerDetalhe(' + Number(d.idDiario) + ');return false;">' +
+                    '<i class="fas fa-calendar-check me-1 text-warning"></i>' + dcHtml(d.tipoAtividadeNome || 'Atividade') +
+                    ' — ' + dcHtml(d.quadraNome || '') + ' <span class="text-muted">(' + formatarData(d.dataPrevista || d.data) + ')</span></a></li>');
             });
         } else {
             $badge.addClass('d-none').text('0');
@@ -5174,7 +5256,7 @@ function dcAddFuncRow(f) {
     // precisa recalcular o custo — não dá pra simplesmente tirar da tela, como faz uma linha nova.
     var btnCell = dcFuncEditavel
         ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm" title="Remover"><i class="fas fa-trash"></i></button>'
-        : (f && f.id ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm-hist" data-tipo="funcionario" data-id="' + f.id + '" title="Remover este lançamento (recalcula o custo)"><i class="fas fa-trash"></i></button>' : '');
+        : (f && f.id ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm-hist" data-tipo="funcionario" data-id="' + Number(f.id) + '" title="Remover este lançamento (recalcula o custo)"><i class="fas fa-trash"></i></button>' : '');
     $('#dcFuncBody').append('<tr>' +
         '<td><select class="form-select form-select-sm dc-fpessoa" ' + dis + '>' + dcOptFunc + '</select></td>' +
         '<td><input class="form-control form-control-sm dc-ftipo" readonly placeholder="—" style="width:90px"></td>' +
@@ -5194,7 +5276,7 @@ function dcAddFuncRow(f) {
         // Somente leitura (execução de outro dia) pode não estar na lista filtrada atual do select —
         // garante que o nome apareça mesmo assim, adicionando a opção de volta.
         if ($sel.val() !== String(f.idPessoa)) {
-            $sel.append('<option value="' + f.idPessoa + '">' + (f.nomePessoa || ('#' + f.idPessoa)) + '</option>');
+            $sel.append('<option value="' + Number(f.idPessoa) + '">' + dcHtml(f.nomePessoa || ('#' + f.idPessoa)) + '</option>');
             $sel.val(String(f.idPessoa));
         }
         $tr.find('.dc-ftipo').val(f.tipoFuncionario || '');
@@ -5221,7 +5303,7 @@ function dcAddMaqRow(m, bodySel) {
         return;
     }
     var opt = '<option value="">Selecione</option>';
-    dcCacheMaq.forEach(function (mq) { opt += '<option value="' + mq.idMaquina + '" data-tipo="' + mq.tipo + '" data-ch="' + (mq.custoHora || 0) + '" data-ck="' + (mq.custoKm || 0) + '">' + mq.nome + ' (' + mq.tipo + ')</option>'; });
+    dcCacheMaq.forEach(function (mq) { opt += '<option value="' + Number(mq.idMaquina) + '" data-tipo="' + dcHtml(mq.tipo) + '" data-ch="' + dcHtml(mq.custoHora || 0) + '" data-ck="' + dcHtml(mq.custoKm || 0) + '">' + dcHtml(mq.nome) + ' (' + dcHtml(mq.tipo) + ')</option>'; });
     $(bodySel).append('<tr>' +
         '<td><select class="form-select form-select-sm dc-mmaq">' + opt + '</select></td>' +
         '<td class="d-flex align-items-center gap-1"><input type="number" class="form-control form-control-sm dc-muso" min="0" step="0.1" value="0"><span class="dc-mun small text-muted">h</span></td>' +
@@ -5422,7 +5504,7 @@ function dcAddDespRow(d) {
     var dis = dcDespEditavel ? '' : 'disabled';
     var btnCell = dcDespEditavel
         ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm" title="Remover"><i class="fas fa-trash"></i></button>'
-        : (d && d.id ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm-hist" data-tipo="despesa" data-id="' + d.id + '" title="Remover esta despesa (recalcula o custo)"><i class="fas fa-trash"></i></button>' : '');
+        : (d && d.id ? '<button type="button" class="btn btn-sm btn-outline-danger dc-rm-hist" data-tipo="despesa" data-id="' + Number(d.id) + '" title="Remover esta despesa (recalcula o custo)"><i class="fas fa-trash"></i></button>' : '');
     $('#dcDespBody').append('<tr>' +
         '<td><select class="form-select form-select-sm dc-ditem" ' + dis + '>' + dcOptDesp + '</select></td>' +
         '<td><span class="badge dc-dclass bg-secondary">—</span></td>' +
@@ -5437,7 +5519,7 @@ function dcAddDespRow(d) {
         // Histórico de outra execução pode não estar na lista filtrada atual do select —
         // garante que o nome apareça mesmo assim, adicionando a opção de volta.
         if ($sel.val() !== String(d.idDespesaCusto)) {
-            $sel.append('<option value="' + d.idDespesaCusto + '">' + (d.descricao || ('#' + d.idDespesaCusto)) + '</option>');
+            $sel.append('<option value="' + Number(d.idDespesaCusto) + '">' + dcHtml(d.descricao || ('#' + d.idDespesaCusto)) + '</option>');
             $sel.val(String(d.idDespesaCusto));
         }
         var variavel = d.classificacao === 'VARIAVEL';
@@ -5835,10 +5917,10 @@ function dcVerDetalhe(id) {
         $('#ddNumero').text(d.numeroDiario || '');
         var h = '<div class="row g-2 mb-2">' +
             '<div class="col-4"><small class="text-muted">Data</small><div>' + formatarData(d.data) + '</div></div>' +
-            '<div class="col-4"><small class="text-muted">Talhão</small><div>' + (d.quadraNome || '—') + '</div></div>' +
-            '<div class="col-4"><small class="text-muted">Cultura</small><div>' + (d.culturaNome || '—') + '</div></div>' +
-            '<div class="col-4"><small class="text-muted">Atividade</small><div>' + (d.tipoAtividadeNome || '—') + '</div></div>' +
-            '<div class="col-4"><small class="text-muted">Responsável</small><div>' + (d.responsavelNome || '—') + '</div></div>' +
+            '<div class="col-4"><small class="text-muted">Talhão</small><div>' + dcHtml(d.quadraNome || '—') + '</div></div>' +
+            '<div class="col-4"><small class="text-muted">Cultura</small><div>' + dcHtml(d.culturaNome || '—') + '</div></div>' +
+            '<div class="col-4"><small class="text-muted">Atividade</small><div>' + dcHtml(d.tipoAtividadeNome || '—') + '</div></div>' +
+            '<div class="col-4"><small class="text-muted">Responsável</small><div>' + dcHtml(d.responsavelNome || '—') + '</div></div>' +
             '<div class="col-4"><small class="text-muted">Status</small><div>' + dcBadgeStatus(d.status) + '</div></div></div>';
         h += '<table class="table table-sm"><tr><th>Mão de obra</th><td class="text-end">' + dcMoney(d.custoMaoObra) + '</td>' +
             '<th>Insumos</th><td class="text-end">' + dcMoney(d.custoInsumos) + '</td></tr>' +
@@ -5849,7 +5931,8 @@ function dcVerDetalhe(id) {
             if (!arr || !arr.length) return '';
             var s = '<h6 class="fw-bold mt-2">' + t + '</h6><table class="table table-sm"><thead><tr>';
             cols.forEach(function (c) { s += '<th>' + c[0] + '</th>'; }); s += '</tr></thead><tbody>';
-            arr.forEach(function (o) { s += '<tr>'; cols.forEach(function (c) { s += '<td>' + c[1](o) + '</td>'; }); s += '</tr>'; });
+            // E2E 09/12: todas as células são texto puro (nomes do banco) → escapadas.
+            arr.forEach(function (o) { s += '<tr>'; cols.forEach(function (c) { s += '<td>' + dcHtml(c[1](o)) + '</td>'; }); s += '</tr>'; });
             return s + '</tbody></table>';
         }
         h += bloco('Funcionários', d.funcionarios, [['Nome', function (o) { return o.nomePessoa || o.idPessoa; }], ['Tipo', function (o) { return o.tipoFuncionario || ''; }], ['Execução', function (o) { return o.dataExecucao ? formatarData(o.dataExecucao) : ''; }], ['Regime', function (o) { return o.regimeTrabalho === 'PRODUCAO' ? 'Produção' : (o.regimeTrabalho === 'REGIME_SISTEMA' ? 'Sistema' : ''); }], ['Horas', function (o) { return o.horasTrabalhadas; }], ['Caixas', function (o) { return o.quantidadeCaixas != null ? o.quantidadeCaixas : '—'; }], ['Custo', function (o) { return dcMoney(o.custo); }]]);
@@ -5978,6 +6061,9 @@ function mqSalvar() {
         depreciacaoHora: parseFloat($('#mqDeprec').val()) || 0, custoHora: parseFloat($('#mqCustoHora').val()) || 0,
         custoKm: parseFloat($('#mqCustoKm').val()) || 0, situacao: true };
     if (!data.nome) { $('#alertaMaquina').removeClass('d-none').addClass('alert-danger').text('Informe o nome.'); return; }
+    if ([data.combustivelHora, data.manutencaoHora, data.depreciacaoHora, data.custoHora, data.custoKm].some(function (v) { return v < 0; })) {   // E2E bug 15
+        $('#alertaMaquina').removeClass('d-none').addClass('alert-danger').text('Os custos não podem ser negativos.'); return;
+    }
     $.ajax({ url: AGRO_CTX + '/ControllerMaquina', method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(data),
         success: function (res) { if (res.ok) { $('#modalMaquina').modal('hide'); mostrarAlerta(res.msg, 'success', '#alerta'); mqCarregar(); } else $('#alertaMaquina').removeClass('d-none').addClass('alert-danger').text(res.msg); },
         error: function (xhr) { var m = 'Erro ao salvar.'; try { m = JSON.parse(xhr.responseText).msg || m; } catch (e) {} $('#alertaMaquina').removeClass('d-none').addClass('alert-danger').text(m); } });
@@ -5995,7 +6081,7 @@ var sfCacheTalhoes = [], sfCacheAreas = [], sfOptCultura = '';
 function sfMoney(v) { return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function sfBadge(s) {
     var m = { PLANEJADA: 'bg-secondary', EM_ANDAMENTO: 'bg-info text-dark', FINALIZADA: 'bg-success' };
-    return '<span class="badge ' + (m[s] || 'bg-secondary') + '">' + (s || '') + '</span>';
+    return '<span class="badge ' + (m[s] || 'bg-secondary') + '">' + rsEsc(s || '') + '</span>';
 }
 
 $(document).ready(function () {
@@ -6003,7 +6089,7 @@ $(document).ready(function () {
     $('#tabelaSafras').DataTable({ language: { url: DT_IDIOMA_URL } });
     $.getJSON(AGRO_CTX + '/ControllerSafra?culturas=1', function (cs) {
         sfOptCultura = '<option value="">—</option>';
-        cs.forEach(function (c) { sfOptCultura += '<option value="' + c.id + '">' + c.nome + '</option>'; });
+        cs.forEach(function (c) { sfOptCultura += '<option value="' + Number(c.id) + '">' + rsEsc(c.nome) + '</option>'; });
     });
     $.getJSON(AGRO_CTX + '/ControllerSafra?talhoes=1', function (ts) { sfCacheTalhoes = ts; });
     $.getJSON(AGRO_CTX + '/ControllerAreaProducao', function (as) { sfCacheAreas = as; });
@@ -6020,17 +6106,19 @@ function sfCarregar() {
         t.clear();  // limpa só quando os dados chegam (sem flash de tabela vazia)
         lista.forEach(function (s) {
             var periodo = (s.dataInicial ? formatarData(s.dataInicial) : '') + ' a ' + (s.dataFinal ? formatarData(s.dataFinal) : '');
-            var acoes = '<a class="btn-acao btn-acao-editar" title="Editar" href="#" onclick="sfEditar(' + s.idSafra + ');return false;"><i class="fas fa-pen-to-square"></i></a> ' +
-                '<a class="btn-acao" title="Resumo financeiro" href="' + CTX + '/view/admin/resumoSafra.jsp?id=' + s.idSafra + '"><i class="fas fa-chart-pie"></i></a>';
-            t.row.add([s.nome, s.culturaNome || '—', periodo, sfBadge(s.status),
-                Number(s.estimativaProducao || 0).toLocaleString('pt-BR') + ' ' + (s.unidadeProducao || ''), acoes]).draw(false);
+            // E2E 09/12: textos do banco escapados (rsEsc) e ids numéricos.
+            var idS = Number(s.idSafra);
+            var acoes = '<a class="btn-acao btn-acao-editar" title="Editar" href="#" onclick="sfEditar(' + idS + ');return false;"><i class="fas fa-pen-to-square"></i></a> ' +
+                '<a class="btn-acao" title="Resumo financeiro" href="' + CTX + '/view/admin/resumoSafra.jsp?id=' + idS + '"><i class="fas fa-chart-pie"></i></a>';
+            t.row.add([rsEsc(s.nome), rsEsc(s.culturaNome || '—'), periodo, sfBadge(s.status),
+                Number(s.estimativaProducao || 0).toLocaleString('pt-BR') + ' ' + rsEsc(s.unidadeProducao || ''), acoes]).draw(false);
         });
     });
 }
 
 function sfOptAreas() {
     var o = '<option value="">Selecione</option>';
-    sfCacheAreas.forEach(function (a) { o += '<option value="' + a.idAreaProducao + '">' + a.PropriedadeAreaProducao + '</option>'; });
+    sfCacheAreas.forEach(function (a) { o += '<option value="' + Number(a.idAreaProducao) + '">' + rsEsc(a.PropriedadeAreaProducao) + '</option>'; });
     return o;
 }
 /** Preenche a tabela de talhões com TODAS as quadras da área escolhida (auto), sem seleção manual.
@@ -6043,9 +6131,9 @@ function sfRenderTalhoesPorArea(idArea, existentes) {
     if (!qs.length) { $b.append('<tr><td colspan="2" class="text-center text-muted py-2">Esta área não tem talhões cadastrados.</td></tr>'); return; }
     qs.forEach(function (q) {
         var areaDest = existentes[q.idQuadra] != null ? existentes[q.idQuadra] : (q.areaHa || 0);
-        $b.append('<tr><td><input type="hidden" class="sf-tq" value="' + q.idQuadra + '">' + q.nome +
-            ' <span class="text-muted small">(' + q.numeroPlantas + ' pl, ' + Number(q.areaHa || 0) + ' ha reais)</span></td>' +
-            '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm sf-tarea" value="' + areaDest + '"></td></tr>');
+        $b.append('<tr><td><input type="hidden" class="sf-tq" value="' + Number(q.idQuadra) + '">' + rsEsc(q.nome) +
+            ' <span class="text-muted small">(' + Number(q.numeroPlantas || 0) + ' pl, ' + Number(q.areaHa || 0) + ' ha reais)</span></td>' +
+            '<td><input type="number" step="0.01" min="0" class="form-control form-control-sm sf-tarea" value="' + rsEsc(areaDest) + '"></td></tr>');
     });
 }
 
@@ -6649,6 +6737,9 @@ function pontoPost(payload, onOk, onFail) {
             if (r.requerMotivo) {
                 var m = (prompt(r.msg + '\n\nDigite EXTRA ou PRODUCAO:') || '').trim().toUpperCase();
                 if (m) { payload.motivo_folga = m; return pontoPost(payload, onOk, onFail); }
+            } else if (r.requerNoturno) {
+                // Bug 26 (E2E 09/12): saída antes da entrada só grava com confirmação explícita de virada de dia
+                if (confirm(r.msg + '\n\nConfirmar jornada noturna (passa da meia-noite)?')) { payload.noturno = true; return pontoPost(payload, onOk, onFail); }
             } else if (r.requerConfirmacao) {
                 var txt = (r.avisos || []).map(function (a) { return '• ' + a.msg; }).join('\n');
                 if (confirm('Atenção:\n' + txt + '\n\nGravar assim mesmo?')) { payload.confirmar = true; return pontoPost(payload, onOk, onFail); }
@@ -6921,7 +7012,7 @@ function CarregarInsumos() {
             {
                 "data": null, "className": "text-end",
                 "render": function (row) {
-                    const txt = fmtQtd(row.quantidadeDisponivel) + " " + (row.unidade || "");
+                    const txt = fmtQtd(row.quantidadeDisponivel) + " " + insEsc(row.unidade || "");   // E2E 09/12: escapado
                     return row.abaixoMinimo
                         ? '<span class="text-danger fw-bold">' + txt + ' <i class="fas fa-triangle-exclamation" title="Abaixo do mínimo"></i></span>'
                         : txt;
@@ -6929,7 +7020,7 @@ function CarregarInsumos() {
             },
             { "data": "precoMedio", "className": "text-end", "render": function (v) { return "R$ " + formatBRLnum(v); } },
             { "data": "valorTotal", "className": "text-end", "render": function (v) { return "R$ " + formatBRLnum(v); } },
-            { "data": null, "className": "text-end", "render": function (row) { return fmtQtd(row.estoqueMinimo) + " " + (row.unidade || ""); } },
+            { "data": null, "className": "text-end", "render": function (row) { return fmtQtd(row.estoqueMinimo) + " " + insEsc(row.unidade || ""); } },
             {
                 "data": "situacao", "render": function (v) {
                     return v ? '<span class="badge bg-success">Ativo</span>' : '<span class="badge bg-secondary">Inativo</span>';
@@ -6938,9 +7029,9 @@ function CarregarInsumos() {
             {
                 "data": null, "className": "text-end", "orderable": false,
                 "render": function (row) {
-                    return `<button class="btn-acao btn-acao-editar" title="Editar" onclick="abrirModalEditarInsumo(${row.idInsumo})"><i class="fas fa-pen-to-square"></i></button>
+                    return `<button class="btn-acao btn-acao-editar" title="Editar" onclick="abrirModalEditarInsumo(${Number(row.idInsumo)})"><i class="fas fa-pen-to-square"></i></button>
                         <button class="btn-acao" title="Movimentações" onclick="verMovimentosPorId(${Number(row.idInsumo)})"><i class="fas fa-clock-rotate-left"></i></button>
-                        <button class="btn-acao ${row.situacao ? 'btn-acao-desativar' : 'btn-acao-ativar'}" title="${row.situacao ? 'Desativar' : 'Ativar'}" onclick="toggleInsumo(${row.idInsumo}, ${row.situacao})"><i class="fas ${row.situacao ? 'fa-ban' : 'fa-circle-check'}"></i></button>`;
+                        <button class="btn-acao ${row.situacao ? 'btn-acao-desativar' : 'btn-acao-ativar'}" title="${row.situacao ? 'Desativar' : 'Ativar'}" onclick="toggleInsumo(${Number(row.idInsumo)}, ${!!row.situacao})"><i class="fas ${row.situacao ? 'fa-ban' : 'fa-circle-check'}"></i></button>`;
                 }
             }
         ],
@@ -7085,7 +7176,11 @@ function toggleInsumo(id, situacaoAtual) {
             mostrarAlerta(resp.msg || "Situação alterada.", "info", "#alerta");
             CarregarInsumos(); carregarResumoEstoque();
         },
-        error: function () { mostrarAlerta("Erro ao alterar situação do insumo.", "danger", "#alerta"); }
+        error: function (xhr) {   // E2E bug 21: mostra o motivo (ex.: nome duplicado ao reativar)
+            let msg = "Erro ao alterar situação do insumo.";
+            try { msg = JSON.parse(xhr.responseText).msg || msg; } catch (e) {}
+            mostrarAlerta(insEsc(msg), "danger", "#alerta");
+        }
     });
 }
 
@@ -7318,11 +7413,11 @@ function ceCarregarLista() {
             var acoes = '';
             if (l.status !== 'FINALIZADO') {
                 if (saldoQtd > 0) acoes += '<button class="btn btn-sm btn-outline-primary ms-1" onclick="ceProcessar(' + Number(l.idLote) + ')"><i class="fas fa-box-open me-1"></i>Processar</button>';
-                acoes += '<button class="btn btn-sm btn-outline-secondary ms-1" onclick="ceFinalizar(' + l.idLote + ')">Finalizar</button>';
+                acoes += '<button class="btn btn-sm btn-outline-secondary ms-1" onclick="ceFinalizar(' + Number(l.idLote) + ')">Finalizar</button>';
             }
             $b.append('<tr><td>' + ceEsc(l.numeroDiario || '') + '</td><td>' + formatarData(l.dataColheita) + '</td>' +
                 '<td>' + ceEsc(l.quadraNome || '—') + '</td><td>' + ceEsc(l.siglaArea || '—') + '</td><td>' + ceEsc(l.culturaNome || '—') + '</td>' +
-                '<td class="text-end">' + Number(l.quantidadeTotal || 0).toFixed(2) + ' ' + (l.unidade || 'CX') + '</td>' +
+                '<td class="text-end">' + Number(l.quantidadeTotal || 0).toFixed(2) + ' ' + ceEsc(l.unidade || 'CX') + '</td>' +
                 '<td class="text-end">' + Number(l.quantidadeProcessada || 0).toFixed(2) + '</td>' +
                 '<td class="text-end">' + saldoQtd.toFixed(2) + '</td>' +
                 '<td>' + ceBadgeStatus(l.status) + '</td>' +
@@ -7790,7 +7885,7 @@ function ceCarregarAreas() {
     $.getJSON(AGRO_CTX + '/ControllerAreaProducao', function (areas) {
         var opt = '<option value="">Selecione</option>';
         areas.filter(function (a) { return a.situacao; }).forEach(function (a) {
-            opt += '<option value="' + a.idAreaProducao + '">' + a.PropriedadeAreaProducao + ' (' + a.SiglasAreaProducao + ')</option>';
+            opt += '<option value="' + Number(a.idAreaProducao) + '">' + ceEsc(a.PropriedadeAreaProducao) + ' (' + ceEsc(a.SiglasAreaProducao) + ')</option>';   // E2E 09/12: escapado
         });
         $('#ceSelecionarArea').html(opt);
     });

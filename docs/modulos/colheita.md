@@ -65,6 +65,7 @@ JSON (Gson, bean `Embalagem`): `{idEmbalagem, codigo, descricao, pesoKg, idAlime
 - A lista de lotes (GET) tem `idArea` e `areaNome` (desde a onda 3).
 
 ## Pendências
+- [ ] **Bug 31 (teste E2E de 09/12):** o Processamento é orquestrado pelo navegador em 3 requisições (diário, baixa, vínculo). Mover para uma única transação no servidor fica para outra entrega.
 - [ ] **Onda C — reteste final:** o redirecionamento "Finalizar → Romaneio" está implementado (02/11), mas `cadastroRomaneio.jsp` ainda não existia no teste (404). Retestar quando a onda B do Romaneio estiver no ar: a página deve abrir com o lote já escolhido.
 - [ ] **Perfil Produção** (levar à conversa do módulo): (1) mostrar `embalagem.descricao` (LEFT JOIN por `idembalagem`) em vez do código formatado; (2) com a grade, um embalador pode ter duas embalagens com o mesmo preço e o mesmo nº de caixas no mesmo diário, e aí o perfil mostra "—" (ambíguo), porque `diario_funcionario` não guarda a embalagem. Uma solução seria o Diário guardar `idembalagem` na linha, o que é mudança no Diário.
 - [ ] **Atomicidade total** (baixa + diário numa única transação de banco) depende do Diário. Hoje são duas transações com compensação. Para ter uma só, o Diário precisaria expor `inserirCompleto(Connection c, DiarioCampo d)` e as validações do `handleSalvar`/`validarRegimeCaixa` num método reutilizável.
@@ -96,3 +97,4 @@ JSON (Gson, bean `Embalagem`): `{idEmbalagem, codigo, descricao, pesoKg, idAlime
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
 - 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)
 - 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)
+- 2026-12-10 — Correções do teste E2E de 09/12 (só XSS): `onclick` de Finalizar com Number(), unidade do lote e o select de áreas de "Cadastrar Colheita" escapados com `ceEsc`. Bug 31 registrado em Pendências.

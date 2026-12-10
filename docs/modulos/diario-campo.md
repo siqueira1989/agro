@@ -46,6 +46,7 @@ Tipo de atividade "Processamento" (V29). Atividades com regime por caixa = Colhe
 - O vínculo diário de Processamento ↔ `colheita_lote` (quanto foi processado) é da Colheita; o Diário não guarda o lote.
 
 ## Pendências
+- [ ] Correções do teste E2E de 09/12 aguardam build, deploy e reteste do Gerente (nada copiado para o target).
 - [ ] Relatórios/Safra não mostram ainda a dose por planta (`quantidade_por_planta_kg`); se quiserem, levar ao módulo do relatório.
 - [ ] Levar a Produção/Folha: funcionário de Produção lançado no Diário em regime PRODUCAO tem custo (valor_regime) no
   diário; conferir se o pagamento dele também sai por `lancamento_producao` (risco de pagar duas vezes a mesma caixa).
@@ -109,3 +110,4 @@ Tipo de atividade "Processamento" (V29). Atividades com regime por caixa = Colhe
   - Efeito colateral (correção): `removerFuncionario`/`removerDespesa` e outros recálculos num diário CONCLUIDA reprecificavam os insumos já baixados pelo preço médio do dia; agora o custo de insumos de diário fechado não muda mais.
 - 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)
 - 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)
+- 2026-12-10 — Correções do teste E2E de 09/12: (bug 12) limite de 16 h por funcionário por dia em create e addexecucao, somando todos os diários não cancelados da data (`DiarioCampoDAO.horasNoDia`); (bug 22) `finalizar` de diário já concluído/inexistente agora lança IllegalArgumentException → 400 com mensagem (rollback também em RuntimeException); (bug 27) filtros area/quadra/cultura/tipo não numéricos → 400 (`intParam`), e de/ate inválidos → 400; (bug 28) removido `catch (SQLException ignore)` em `termosCLT`, a exceção propaga; (P2) `listarDiasRegimeProducao` e `somarValorRegimeProducao` usam intervalo de datas no lugar de TO_CHAR (assinatura igual, a Folha não muda); doGet sem try-with-resources no writer (o status de erro se perdia); XSS: textos do banco escapados com `dcHtml` nos selects, lista, alertas e modal de detalhe.

@@ -73,7 +73,12 @@ public final class RomaneioDocumentoPdf {
             String win = System.getenv("WINDIR");
             File f = new File((win == null ? "C:\\Windows" : win) + "\\Fonts\\" + arquivo);
             if (!f.isFile()) return null;
-            try { return BaseFont.createFont(f.getAbsolutePath(), BaseFont.IDENTITY_H, BaseFont.EMBEDDED); }
+            // Bytes do TTF em memória: com só o caminho, o OpenPDF reabre e relê o arquivo inteiro
+            // ao gerar o subconjunto de glifos de CADA documento (~2 s por PDF mesmo com o cache).
+            try {
+                byte[] ttf = java.nio.file.Files.readAllBytes(f.toPath());
+                return BaseFont.createFont(f.getAbsolutePath(), BaseFont.IDENTITY_H, BaseFont.EMBEDDED, false, ttf, null);
+            }
             catch (Exception e) { return null; }
         }
         Font f(BaseFont b, float tam, Color cor) { Font x = new Font(b, tam); x.setColor(cor); return x; }

@@ -53,8 +53,13 @@ writeJson(resp, 500, false, "Erro ao carregar maquinário.");
         req.setCharacterEncoding(StandardCharsets.UTF_8.name());
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = req.getReader()) { String l; while ((l = r.readLine()) != null) sb.append(l); }
-        JsonObject jo = gson.fromJson(sb.toString(), JsonObject.class);
-        if (jo == null || !jo.has("acao")) { writeJson(resp, 400, false, "Ação não informada."); return; }
+        JsonObject jo;
+        try {
+            jo = gson.fromJson(sb.toString(), JsonObject.class);
+        } catch (com.google.gson.JsonParseException e) {   // E2E bug 23: JSON malformado ⇒ 400, não a pilha do Tomcat
+            writeJson(resp, 400, false, "Requisição inválida (JSON malformado)."); return;
+        }
+        if (jo == null || !jo.has("acao") || !jo.get("acao").isJsonPrimitive()) { writeJson(resp, 400, false, "Ação não informada."); return; }
         try {
             switch (jo.get("acao").getAsString().toLowerCase()) {
                 case "create": salvar(jo, resp, false); break;
@@ -82,6 +87,13 @@ writeJson(resp, 500, false, "Erro interno: " + cod);
         m.setCombustivelHora(getBD(jo, "combustivelHora")); m.setManutencaoHora(getBD(jo, "manutencaoHora"));
         m.setDepreciacaoHora(getBD(jo, "depreciacaoHora"));
         m.setSituacao(!jo.has("situacao") || jo.get("situacao").getAsBoolean());
+        // E2E bug 15: custos não podem ser negativos
+        for (BigDecimal v : new BigDecimal[]{m.getCustoHora(), m.getCustoKm(), m.getCombustivelHora(),
+                m.getManutencaoHora(), m.getDepreciacaoHora()}) {
+            if (v != null && v.signum() < 0) {
+                writeJson(resp, 400, false, "Os custos do maquinário não podem ser negativos."); return;
+            }
+        }
         // Veículo usa custo/km; trator/implemento usa custo/hora
         if ("VEICULO".equals(tipo) && m.getCustoKm().signum() <= 0) {
             writeJson(resp, 400, false, "Informe o custo por KM do veículo."); return;

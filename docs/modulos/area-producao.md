@@ -25,6 +25,7 @@
 - **Colheita**.
 
 ## Pendências
+- [ ] Correções do teste E2E de 09/12 aguardam build, deploy e reteste do Gerente (nada copiado para o target).
 - [ ] Talhão "Silas Sabia SS" (quadra 9, área Sitio Silas) está com 0 ha: o custo por hectare da Safra 4 aparece zerado. Aguardando o usuário informar a área real (adiado em 2026-12-02).
 - [ ] A mudança em `RelatorioExportServlet.java` (remoção do `case "areaproducao"`) só entra no próximo build Maven; até lá o servlet compilado no Tomcat ainda aceita a URL antiga.
 
@@ -35,3 +36,4 @@
 - 2026-11-04 — Teste no navegador (pós-build, V35 aplicada): cadastro com CEP 01310-100 (ViaCEP), CPF/CNPJ com máscara, IE; edição; Perfil da Área; validação do servidor (400 com 3 dígitos); sem erros no console. Área de teste `TV35` (id 4) ficou **inativa** — a ação `delete` do controller só desativa; excluir de vez exige SQL.
 - 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)
 - 2026-12-06: botões de ação em barras e seções passaram a sólidos (Gerente)
+- 2026-12-10 — Correções do teste E2E de 09/12 (bug 20): plantas, hectares e quantidade total negativos recusados (400); alimento inexistente na quadra → 400 (`AreaProducaoDAO.existeAlimento`, antes a FK dava 500); `?id=`/`?quadras=` não numéricos → 400. XSS: novos helpers `apEsc`/`apJsAttr` na seção; lista (inclusive o nome no `onclick` de desativar), selects e tabelas de quadras escapados.

@@ -97,7 +97,13 @@ public class ClassificacaoServlet extends HttpServlet {
                         "Todos os campos são obrigatórios.", "modalClassificacaoCadastro");
                 return;
             }
-            
+            classificacaoNome = classificacaoNome.trim();
+            String erroNome = validarNome(classificacaoNome);
+            if (erroNome != null) {
+                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, erroNome, "modalClassificacaoCadastro");
+                return;
+            }
+
               if (classificacaoDAO.VerificacaoClassificacao(classificacaoNome)) {
                 writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "Classificação já cadastrada.", "modalClassificacaoCadastro");
                 return;
@@ -132,6 +138,12 @@ private void handleUpdate(HttpServletRequest request, HttpServletResponse respon
         }
 
         int id = Integer.parseInt(idParam);
+        classificacaoNome = classificacaoNome.trim();
+        String erroNome = validarNome(classificacaoNome);
+        if (erroNome != null) {
+            writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, erroNome, "modalClassificacaoAtualizar");
+            return;
+        }
 
         // 1 - verificar se é o mesmo valor já salvo
         if (classificacaoDAO.DadoAtualClassificacao(id, classificacaoNome)) {
@@ -201,5 +213,19 @@ private void handleUpdate(HttpServletRequest request, HttpServletResponse respon
        ============================================================ */
     private boolean isBlank(String s) {
         return s == null || s.trim().isEmpty();
+    }
+
+    /**
+     * E2E 2026-12-09 (bug 2): nome com "&lt;" ou "&gt;" é recusado (defesa extra contra XSS armazenado; a tela
+     * também escapa) e o tamanho respeita a coluna varchar(50). Devolve a mensagem do erro ou null.
+     */
+    private static String validarNome(String nome) {
+        if (nome.indexOf('<') >= 0 || nome.indexOf('>') >= 0) {
+            return "A classificação não pode conter os caracteres < ou >.";
+        }
+        if (nome.length() > 50) {
+            return "Classificação muito longa (máx. 50 caracteres).";
+        }
+        return null;
     }
 }

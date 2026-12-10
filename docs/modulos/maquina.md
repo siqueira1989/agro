@@ -24,5 +24,5 @@
 - [ ] —
 
 ## Histórico
-
+- 2026-12-10 (E2E 09/12, bugs 2/15/23): tabela escapa nome/tipo/marca/identificação (`mqEsc`); custos negativos recusados no `ControllerMaquina` (400), no JS e com `min="0"` no `maquina.jsp`; JSON malformado → 400. Sessão de correções do Gerente.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)

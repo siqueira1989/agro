@@ -30,6 +30,8 @@ import java.util.*;
 public class ControllerDiarista extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
+    /** Tipo de funcionário deste perfil (vales só de DIARISTA — bug 9). */
+    private static final String TIPO = "DIARISTA";
 
     private FuncionarioDiaristaDAO diaristaDAO;
     private PontoEletronicoDAO     pontoDAO;
@@ -75,8 +77,11 @@ public class ControllerDiarista extends HttpServlet {
         String idStr   = req.getParameter("id");
         String periodo = req.getParameter("periodo");
         if (idStr == null || idStr.isBlank()) { writeJson(resp, 400, false, "ID obrigatório."); return; }
-        int id = Integer.parseInt(idStr.trim());
+        int id;
+        try { id = Integer.parseInt(idStr.trim()); }
+        catch (NumberFormatException e) { writeJson(resp, 400, false, "ID inválido."); return; }
         if (periodo == null || periodo.isBlank()) periodo = YearMonth.now().toString();
+        if (!PeriodoMes.valido(periodo)) { writeJson(resp, 400, false, "Período inválido: use AAAA-MM."); return; }
 
         FuncionarioDiarista f = diaristaDAO.getById(id);
         if (f == null) { writeJson(resp, 404, false, "Diarista não encontrado."); return; }
@@ -158,7 +163,15 @@ public class ControllerDiarista extends HttpServlet {
         Integer registradoPor = null;
         HttpSession s = req.getSession(false);
         if (s != null && s.getAttribute("usuarioLogado") instanceof Pessoa p) registradoPor = p.getIdPessoa();
-        pontoDAO.marcarPresenca(id, LocalDate.parse(data), registradoPor);
+        LocalDate dia;
+        try { dia = LocalDate.parse(data); }
+        catch (java.time.format.DateTimeParseException e) { writeJson(resp, 400, false, "Data inválida."); return; }
+        // Bug 6: presença (linha em ponto_eletronico) não convive com falta no mesmo dia
+        if (new FaltaFuncionarioDAO().existeNoDia(id, dia)) {
+            writeJson(resp, 400, false, "Já há falta lançada em " + dia + " para este funcionário. Exclua a falta antes de marcar presença.");
+            return;
+        }
+        pontoDAO.marcarPresenca(id, dia, registradoPor);
         writeJson(resp, 200, true, "Dia registrado.");
     }
 
@@ -179,16 +192,19 @@ public class ControllerDiarista extends HttpServlet {
             writeJson(resp, 400, false, "Funcionário, valor e data são obrigatórios.");
             return;
         }
+        LocalDate dataVale;
+        try { dataVale = LocalDate.parse(data); }
+        catch (java.time.format.DateTimeParseException e) { writeJson(resp, 400, false, "Data do vale inválida."); return; }
         ValeFuncionario v = new ValeFuncionario();
         v.setIdFuncionario(id);
         v.setValor(valor);
-        v.setDataVale(LocalDate.parse(data));
+        v.setDataVale(dataVale);
         v.setDescricao(getString(jo, "descricao"));
-        String tipo = getString(jo, "tipovale");
-        if (tipo != null) {
-            try { v.setTipoVale(ValeFuncionario.TipoVale.valueOf(tipo.toUpperCase())); }
-            catch (IllegalArgumentException ignored) { }
-        }
+        try {
+            // Bug 9: tipovale da lista fechada; a pessoa tem de existir e ser DIARISTA
+            v.setTipoVale(Service.ValeRegras.tipo(getString(jo, "tipovale")));
+            Service.ValeRegras.conferirPessoa(valeDAO, id, TIPO);
+        } catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         valeDAO.registrar(v);
         writeJson(resp, 200, true, "Vale registrado.");
     }
@@ -197,7 +213,9 @@ public class ControllerDiarista extends HttpServlet {
             throws IOException, SQLException {
         int idVale = getInt(jo, "idvale");
         if (idVale == 0) { writeJson(resp, 400, false, "ID do vale obrigatório."); return; }
-        valeDAO.excluir(idVale);
+        // Bug 9: só vale de DIARISTA e só PENDENTE (DESCONTADO não sai)
+        try { Service.ValeRegras.excluir(valeDAO, idVale, TIPO); }
+        catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         writeJson(resp, 200, true, "Vale excluído.");
     }
 
@@ -205,6 +223,8 @@ public class ControllerDiarista extends HttpServlet {
             throws IOException, SQLException {
         int idVale = getInt(jo, "idvale");
         if (idVale == 0) { writeJson(resp, 400, false, "ID do vale obrigatório."); return; }
+        try { Service.ValeRegras.conferirVale(valeDAO, idVale, TIPO); }
+        catch (Service.ValeRegras.Recusa r) { writeJson(resp, r.status, false, r.getMessage()); return; }
         valeDAO.marcarDescontado(idVale);
         writeJson(resp, 200, true, "Vale marcado como descontado.");
     }

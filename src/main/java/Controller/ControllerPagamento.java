@@ -38,6 +38,7 @@ public class ControllerPagamento extends HttpServlet {
             String acao = req.getParameter("acao");
             if ("prazoclt".equals(acao)) {
                 String periodo = req.getParameter("periodo");
+                if (!Model.Dao.PeriodoMes.valido(periodo)) { writeJson(resp, 400, false, "Período inválido: use AAAA-MM."); return; }
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("ok", true);
                 m.put("prazo", DataUtil.quintoDiaUtilProximoMes(periodo).toString());
@@ -45,8 +46,13 @@ public class ControllerPagamento extends HttpServlet {
                 return;
             }
             if ("listar".equals(acao)) {
-                int id = Integer.parseInt(req.getParameter("id"));
+                int id;
+                try { id = Integer.parseInt(req.getParameter("id")); }
+                catch (NumberFormatException e) { writeJson(resp, 400, false, "ID inválido."); return; }
                 String periodo = req.getParameter("periodo");
+                if (periodo != null && !periodo.isBlank() && !Model.Dao.PeriodoMes.valido(periodo)) {
+                    writeJson(resp, 400, false, "Período inválido: use AAAA-MM."); return;
+                }
                 out.print(gson.toJson(dao.listar(id, periodo)));
                 return;
             }
@@ -88,7 +94,49 @@ public class ControllerPagamento extends HttpServlet {
             writeJson(resp, 400, false, "Funcionário, período, valor e forma de pagamento são obrigatórios.");
             return;
         }
-        forma = forma.toUpperCase();
+        forma = forma.trim().toUpperCase();
+        // Bug 8: só as formas que o modal oferece (modalPagamento.jsp); antes aceitava "BITCOIN"
+        if (!FORMAS.contains(forma)) {
+            writeJson(resp, 400, false, "Forma de pagamento inválida: " + forma + ". Use " + String.join(", ", FORMAS) + ".");
+            return;
+        }
+        if (!Model.Dao.PeriodoMes.valido(periodo)) {
+            writeJson(resp, 400, false, "Período inválido: use AAAA-MM.");
+            return;
+        }
+        // Tipo vem do cadastro (não da tela) e define a regra do líquido
+        String tipoFunc = new Model.Dao.ValeFuncionarioDAO().tipoFuncionarioDaPessoa(id);
+        if (tipoFunc == null) {
+            writeJson(resp, 404, false, "Funcionário " + id + " não encontrado.");
+            return;
+        }
+        valor = valor.setScale(2, java.math.RoundingMode.HALF_UP);
+        // Bug 8: teto = líquido do período − já pago. Acima disso só como adiantamento confirmado na tela.
+        boolean adiantamento = jo.has("adiantamento") && !jo.get("adiantamento").isJsonNull()
+                && jo.get("adiantamento").getAsBoolean();
+        BigDecimal liquido = new Service.LiquidoPagamentoService().liquido(id, periodo, tipoFunc);
+        BigDecimal jaPago  = dao.somarPago(id, periodo).setScale(2, java.math.RoundingMode.HALF_UP);
+        BigDecimal disponivel = liquido.subtract(jaPago).max(BigDecimal.ZERO);
+        if (valor.compareTo(disponivel) > 0 && !adiantamento) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("ok", false);
+            m.put("requerAdiantamento", true);
+            m.put("liquido", liquido);
+            m.put("jaPago", jaPago);
+            m.put("disponivel", disponivel);
+            m.put("msg", "Valor R$ " + brl(valor) + " acima do saldo do período: líquido R$ " + brl(liquido)
+                    + " − já pago R$ " + brl(jaPago) + " = R$ " + brl(disponivel)
+                    + ". Para pagar acima disso, registre como adiantamento.");
+            resp.setContentType("application/json");
+            resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            resp.setStatus(409);
+            try (PrintWriter out = resp.getWriter()) { out.print(gson.toJson(m)); }
+            return;
+        }
+        String obs = getString(jo, "observacao");
+        if (valor.compareTo(disponivel) > 0) {   // adiantamento confirmado: fica marcado na observação
+            obs = "[ADIANTAMENTO acima do saldo de R$ " + brl(disponivel) + "]" + (isBlank(obs) ? "" : " " + obs.trim());
+        }
         // Validação de dados bancários por forma
         if ("TRANSFERENCIA".equals(forma)) {
             if (isBlank(getString(jo, "banco")) || isBlank(getString(jo, "agencia")) || isBlank(getString(jo, "conta"))) {
@@ -104,10 +152,20 @@ public class ControllerPagamento extends HttpServlet {
         String dp = getString(jo, "datapagamento");
         if (dp != null && !dp.isBlank()) dataPg = LocalDate.parse(dp);
 
-        dao.registrar(id, periodo, getString(jo, "tipofuncionario"), valor, forma,
+        dao.registrar(id, periodo, tipoFunc, valor, forma,
                 getString(jo, "banco"), getString(jo, "agencia"), getString(jo, "conta"),
-                getString(jo, "chavepix"), dataPg, getString(jo, "observacao"));
-        writeJson(resp, 200, true, "Pagamento registrado.");
+                getString(jo, "chavepix"), dataPg, obs);
+        writeJson(resp, 200, true, adiantamento && obs != null && obs.startsWith("[ADIANTAMENTO")
+                ? "Adiantamento registrado." : "Pagamento registrado.");
+    }
+
+    /** Formas oferecidas em modalPagamento.jsp (#pgForma). Mudou lá, mude aqui. */
+    private static final List<String> FORMAS = List.of("PIX", "TRANSFERENCIA", "DINHEIRO", "CHEQUE");
+
+    private static String brl(BigDecimal v) {
+        java.text.NumberFormat nf = java.text.NumberFormat.getNumberInstance(new Locale("pt", "BR"));
+        nf.setMinimumFractionDigits(2); nf.setMaximumFractionDigits(2);
+        return nf.format(v != null ? v : BigDecimal.ZERO);
     }
 
     private void handleExcluir(JsonObject jo, HttpServletResponse resp) throws IOException, SQLException {

@@ -2,7 +2,6 @@ package Controller;
 
 import Model.Dao.AlimentoClassificacaoDao;
 import Model.Dao.AlimentoDAO;
-import Model.Dao.ClassificacaoDAO;
 import Model.Model.Alimento;
 import Model.Model.AlimentoClassificacao;
 import Model.Model.Classificacao;
@@ -30,13 +29,11 @@ public class ControllerAlimento extends HttpServlet {
 
     private AlimentoDAO alimentodao;
     private AlimentoClassificacaoDao alimentoclassificacaodao;
-    private ClassificacaoDAO classificacaoDAO;
     private final Gson gson = new Gson();
 
     public void init() {
         alimentodao = new AlimentoDAO();
         alimentoclassificacaodao = new AlimentoClassificacaoDao();
-        classificacaoDAO = new ClassificacaoDAO();
     }
 
     /* ============================================================
@@ -75,7 +72,18 @@ public class ControllerAlimento extends HttpServlet {
             }
         }
 
-        JsonObject jsonObject = gson.fromJson(json.toString(), JsonObject.class);
+        // E2E bug 23: JSON malformado/sem "acao" ⇒ 400 {ok:false,msg}, não a pilha do Tomcat.
+        JsonObject jsonObject;
+        try {
+            jsonObject = gson.fromJson(json.toString(), JsonObject.class);
+        } catch (com.google.gson.JsonParseException e) {
+            jsonObject = null;
+        }
+        if (jsonObject == null || !jsonObject.has("acao") || !jsonObject.get("acao").isJsonPrimitive()) {
+            writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
+                    "Requisição inválida (JSON malformado ou sem ação).", "page");
+            return;
+        }
         String acao = jsonObject.get("acao").getAsString();
 
         switch (acao.toLowerCase()) {
@@ -94,9 +102,8 @@ public class ControllerAlimento extends HttpServlet {
             case "salvarclassificacoesalimentomodal":
              handleSalvarClassificacoesAlimentoModal(jsonObject, response);
     break;
-            case "delete":
-                handleDelete(jsonObject, response);
-                break;
+            // E2E bug 10: "delete" removido — era código copiado do Classificação e apagava a
+            // CLASSIFICAÇÃO com o mesmo id. A tela de Alimento não exclui alimentos; cai em "Ação inválida".
             default:
                 writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, "Ação inválida.", "page");
         }
@@ -189,39 +196,6 @@ public class ControllerAlimento extends HttpServlet {
             String cod = Util.LogUtil.erro(ControllerAlimento.class, "Falha tratada em ControllerAlimento.", e);
             writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
                     "Erro ao atualizar: " + cod, "page");
-        }
-    }
-
-    /* ----------------------------- DELETE ----------------------------- */
-    private void handleDelete(JsonObject jsonObject, HttpServletResponse response) throws IOException {
-        try {
-            String idParam = jsonObject.get("id").getAsString();
-
-            if (isBlank(idParam)) {
-                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
-                        "ID é obrigatório para excluir.", "modalClassificacaoExcluir");
-                return;
-            }
-
-            int id = Integer.parseInt(idParam);
-
-            if (classificacaoDAO.VerificacaoClassificacaoAlimento(id)) {
-                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
-                        "Informação não pode ser excluída.", "modalClassificacaoExcluir");
-                return;
-            }
-
-            Classificacao classificacao = new Classificacao();
-            classificacao.setIdclassificacao(id);
-            classificacaoDAO.deleteClassificacao(classificacao);
-
-            writeJson(response, HttpServletResponse.SC_OK, true,
-                    "Excluída com sucesso!", "page");
-        } catch (IOException | NumberFormatException | SQLException e) {
-            // P1-15: detalhe tecnico so no log.
-            String cod = Util.LogUtil.erro(ControllerAlimento.class, "Falha ao excluir classificação.", e);
-            writeJson(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, false,
-                    Util.LogUtil.mensagemUsuario("excluir a classificação", cod), "modalClassificacaoExcluir");
         }
     }
 

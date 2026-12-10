@@ -147,54 +147,18 @@ public class ControleColaborador extends HttpServlet {
                 lancamentos.add(fp);
             }
 
-            // Diarista: dias presentes × valor por dia
-            for (Funcionario f : funcionarioDao.listarPorTipoFuncionario(TipoFuncionario.DIARISTA)) {
-                int diasPresentes = pontoDAO.contarDiasPresentes(f.getIdPessoa(), inicio, fim);
-                // Busca o valorPorDia diretamente do banco via query estendida
-                BigDecimal valorDia = buscarValorDiarista(f.getIdPessoa());
-                BigDecimal valor = valorDia.multiply(BigDecimal.valueOf(diasPresentes));
-                FolhaPagamento fp = new FolhaPagamento();
-                fp.setIdFuncionario(f.getIdPessoa());
-                fp.setNomeFuncionario(f.getNomePessoa());
-                fp.setPeriodo(periodo);
-                fp.setTipoFuncionario(TipoFuncionario.DIARISTA);
-                fp.setValorCalculado(valor);
-                lancamentos.add(fp);
-            }
+            // P7 (E2E 09/12/2026): Diarista, Empreita e Produção numa consulta agregada (antes 1–2 SELECTs
+            // por funcionário). Regras iguais às anteriores: diária × dias com ponto; valor acordado;
+            // valor por unidade × quantidade lançada no período.
+            lancamentos.addAll(folhaDAO.calcularBaseNaoClt(periodo));
 
-            // Empreita: valor fixo acordado
-            for (Funcionario f : funcionarioDao.listarPorTipoFuncionario(TipoFuncionario.EMPREITA)) {
-                BigDecimal valor = buscarValorEmpreita(f.getIdPessoa());
-                FolhaPagamento fp = new FolhaPagamento();
-                fp.setIdFuncionario(f.getIdPessoa());
-                fp.setNomeFuncionario(f.getNomePessoa());
-                fp.setPeriodo(periodo);
-                fp.setTipoFuncionario(TipoFuncionario.EMPREITA);
-                fp.setValorCalculado(valor);
-                lancamentos.add(fp);
-            }
-
-            // Producao: quantidade produzida × valor por unidade
-            for (Funcionario f : funcionarioDao.listarPorTipoFuncionario(TipoFuncionario.PRODUCAO)) {
-                BigDecimal[] dados = buscarDadosProducao(f.getIdPessoa(), periodo);
-                BigDecimal valor = dados[0].multiply(dados[1]);
-                FolhaPagamento fp = new FolhaPagamento();
-                fp.setIdFuncionario(f.getIdPessoa());
-                fp.setNomeFuncionario(f.getNomePessoa());
-                fp.setPeriodo(periodo);
-                fp.setTipoFuncionario(TipoFuncionario.PRODUCAO);
-                fp.setValorCalculado(valor);
-                lancamentos.add(fp);
-            }
-
-            // Persiste tudo em uma única transação, removendo geração anterior se existir
+            // Persiste tudo em uma única transação, removendo geração anterior se existir.
+            // P7: INSERT em lote (addBatch), com o id_vinculo resolvido no próprio INSERT.
             try (Connection conn = new PostgresConnection().getConnection()) {
                 final List<FolhaPagamento> finalLancamentos = lancamentos;
                 TransacaoUtil.executar(conn, c -> {
                     folhaDAO.deletarPorPeriodo(periodo, c);
-                    for (FolhaPagamento fp : finalLancamentos) {
-                        folhaDAO.inserirLancamento(fp, c);
-                    }
+                    folhaDAO.inserirLote(finalLancamentos, c);
                 });
             }
 

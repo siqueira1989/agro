@@ -63,6 +63,12 @@ public class ControllerPontoEletronico extends HttpServlet {
             int id = (idStr != null && !idStr.isBlank()) ? Integer.parseInt(idStr) : 0;
             if (periodo == null || periodo.isBlank())
                 periodo = YearMonth.now().toString();  // YYYY-MM
+            // Bug 25: período fora de AAAA-MM estourava YearMonth.parse → 500
+            if (!PeriodoMes.valido(periodo)) {
+                resp.setStatus(400);
+                out.write("{\"ok\":false,\"msg\":\"Período inválido: use AAAA-MM.\"}");
+                return;
+            }
 
             switch (String.valueOf(tipo)) {
                 case "pontos"     -> out.write(gson.toJson(pontoDAO.listarPorMes(id, periodo)));
@@ -111,6 +117,17 @@ public class ControllerPontoEletronico extends HttpServlet {
                     out.write("{\"ok\":false,\"msg\":\"Ação desconhecida: " + esc(acao) + "\"}");
                 }
             }
+        } catch (EntradaInvalida ei) {
+            // Bugs 6, 22 e 26 (E2E 09/12/2026): regra de negócio → 400 com a mensagem, nada gravado.
+            resp.setStatus(ei.status);
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("ok", false);
+            r.put("msg", ei.getMessage());
+            r.put("requerNoturno", ei.requerNoturno);
+            out.write(gson.toJson(r));
+        } catch (Service.ValeRegras.Recusa rv) {
+            resp.setStatus(rv.status);
+            out.write(gson.toJson(Map.of("ok", false, "msg", rv.getMessage())));
         } catch (Service.PontoValidacaoService.Bloqueio bl) {
             // V40: falta motivo (dia de folga, 400) ou há alertas a confirmar (409) — nada foi gravado.
             resp.setStatus(bl.status);
@@ -154,8 +171,10 @@ public class ControllerPontoEletronico extends HttpServlet {
             case "saida1"   -> hip.setSaida1(hora);
             case "entrada2" -> hip.setEntrada2(hora);
             case "saida2"   -> hip.setSaida2(hora);
-            default -> { }
+            default -> throw new EntradaInvalida(400, "Campo de marcação inválido: " + campo + ".", false);
         }
+        recusarSeFalta(id, data);
+        conferirHorarios(hip, b);
         Service.PontoValidacaoService.Resultado v = validar(hip, b);
 
         pontoDAO.registrarMarcacao(id, data, campo, hora);
@@ -183,6 +202,8 @@ public class ControllerPontoEletronico extends HttpServlet {
         p.setSaida2(parseTime(b, "saida2"));
         p.setObservacao(strOr(b, "observacao", ""));
         preencherAuditoria(p, req);
+        recusarSeFalta(p.getIdFuncionario(), p.getDataRegistro());
+        conferirHorarios(p, b);
         Service.PontoValidacaoService.Resultado v = validar(copia(p), b);
         pontoDAO.salvarRegistroCompleto(p);
         aplicarFolga(v, p.getIdFuncionario(), p.getDataRegistro());
@@ -228,6 +249,8 @@ public class ControllerPontoEletronico extends HttpServlet {
         p.setSaida2(parseTime(b, "saida2"));
         p.setObservacao(strOr(b, "observacao", ""));
         preencherAuditoria(p, req);
+        recusarSeFalta(p.getIdFuncionario(), p.getDataRegistro());
+        conferirHorarios(p, b);
         Service.PontoValidacaoService.Resultado v = validar(copia(p), b);
         try {
             pontoDAO.atualizarPorId(p);
@@ -255,6 +278,11 @@ public class ControllerPontoEletronico extends HttpServlet {
         f.setDataFalta(LocalDate.parse(b.get("datafalta").getAsString()));
         f.setJustificada(b.has("justificada") && b.get("justificada").getAsBoolean());
         f.setMotivo(strOr(b, "motivo", ""));
+        // Bug 6: falta não convive com ponto no mesmo dia
+        if (pontoDAO.buscarPorDia(f.getIdFuncionario(), f.getDataFalta()) != null) {
+            throw new EntradaInvalida(400, "Há registro de ponto em " + f.getDataFalta()
+                    + " para este funcionário. Exclua o ponto do dia antes de lançar a falta.", false);
+        }
         faltaDAO.registrar(f);
         String tipo = f.isJustificada() ? "justificada" : "injustificada";
         return Map.of("ok", true, "msg", "Falta " + tipo + " registrada em " + f.getDataFalta() + ".");
@@ -271,12 +299,19 @@ public class ControllerPontoEletronico extends HttpServlet {
         v.setDataVale(LocalDate.parse(b.get("datavale").getAsString()));
         v.setValor(b.get("valor").getAsBigDecimal());
         v.setDescricao(strOr(b, "descricao", ""));
+        if (v.getValor() == null || v.getValor().signum() <= 0) {
+            throw new EntradaInvalida(400, "Valor do vale deve ser maior que zero.", false);
+        }
+        // Bug 9: tipovale da lista fechada; a pessoa tem de existir (antes, inexistente → 500)
+        v.setTipoVale(Service.ValeRegras.tipo(strOr(b, "tipovale", null)));
+        Service.ValeRegras.conferirPessoa(valeDAO, v.getIdFuncionario(), null);
         valeDAO.registrar(v);
         return Map.of("ok", true, "msg", "Vale de R$ " + v.getValor() + " registrado.");
     }
 
     private Map<String, Object> excluirVale(JsonObject b) throws Exception {
-        valeDAO.excluir(b.get("idvale").getAsInt());
+        // Bug 9: vale DESCONTADO não sai
+        Service.ValeRegras.excluir(valeDAO, b.get("idvale").getAsInt(), null);
         return Map.of("ok", true, "msg", "Vale removido.");
     }
 
@@ -324,6 +359,53 @@ public class ControllerPontoEletronico extends HttpServlet {
         boolean confirmar = b.has("confirmar") && !b.get("confirmar").isJsonNull() && b.get("confirmar").getAsBoolean();
         String motivo = b.has("motivo_folga") && !b.get("motivo_folga").isJsonNull() ? b.get("motivo_folga").getAsString() : null;
         return validacao.avaliar(hip, motivo, confirmar);
+    }
+
+    // ── Bugs 6, 22 e 26 (teste E2E 09/12/2026) ────────────────────────────────
+
+    /** Recusa de regra de negócio do ponto: vira HTTP {@code status} com a mensagem (antes, 500). */
+    static final class EntradaInvalida extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        final int status;
+        final boolean requerNoturno;
+        EntradaInvalida(int status, String msg, boolean requerNoturno) {
+            super(msg); this.status = status; this.requerNoturno = requerNoturno;
+        }
+    }
+
+    /** Bug 6: ponto em dia com falta lançada é recusado. */
+    private void recusarSeFalta(int idFuncionario, LocalDate data) throws SQLException {
+        if (faltaDAO.existeNoDia(idFuncionario, data)) {
+            throw new EntradaInvalida(400, "Há falta lançada em " + data
+                    + " para este funcionário. Exclua a falta antes de lançar o ponto do dia.", false);
+        }
+    }
+
+    /**
+     * Bug 26: saída antes da entrada era tratada como virada de dia em silêncio (17:00→08:00 virava
+     * 15 h). Agora exige {@code noturno:true} explícito; sem ele, 400 com {@code requerNoturno:true}.
+     * Bug 22: jornada acima de 16 h (e demais erros de sequência) lançava IllegalArgumentException
+     * e virava 500; agora é 400 com a mensagem.
+     */
+    private void conferirHorarios(PontoEletronico p, JsonObject b) {
+        boolean noturno = b.has("noturno") && !b.get("noturno").isJsonNull() && b.get("noturno").getAsBoolean();
+        String virada = virada(p.getEntrada1(), p.getSaida1(), "1º");
+        if (virada == null) virada = virada(p.getEntrada2(), p.getSaida2(), "2º");
+        if (virada != null && !noturno) {
+            throw new EntradaInvalida(400, virada + " Se a jornada passa da meia-noite, confirme a jornada noturna; "
+                    + "senão, corrija os horários.", true);
+        }
+        try {
+            Service.CalculoPontoRural.calcular(copia(p), TipoAtividadeRural.LAVOURA, 480);
+        } catch (IllegalArgumentException e) {
+            throw new EntradaInvalida(400, e.getMessage(), false);
+        }
+    }
+
+    private String virada(LocalTime entrada, LocalTime saida, String periodo) {
+        if (entrada == null || saida == null || !saida.isBefore(entrada)) return null;
+        return "No " + periodo + " período a saída (" + saida.format(FMT_TIME) + ") é anterior à entrada ("
+                + entrada.format(FMT_TIME) + ").";
     }
 
     private void aplicarFolga(Service.PontoValidacaoService.Resultado v, int id, LocalDate data) throws SQLException {

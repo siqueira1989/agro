@@ -108,6 +108,19 @@ public class PagamentoDAO {
         return lista;
     }
 
+    /** Bug 8: total já pago à pessoa no período (base do teto: líquido − já pago). */
+    public BigDecimal somarPago(int idpessoa, String periodo) throws SQLException {
+        String sql = "SELECT COALESCE(SUM(valor),0) FROM pagamento WHERE idpessoa=? AND periodo=?";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, idpessoa);
+            ps.setString(2, periodo);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO;
+            }
+        }
+    }
+
     public void excluir(int idPagamento) throws SQLException {
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement("DELETE FROM pagamento WHERE idpagamento=?")) {

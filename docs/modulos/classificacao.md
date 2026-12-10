@@ -23,12 +23,14 @@
 - **Alimento** usa esta tabela: `ControllerAlimento` chama `ClassificacaoDAO`; `AlimentoClassificacaoDao` faz join com `classificacao`. Mudou o JSON ou a tabela → avisar a conversa do Alimento.
 
 ## Pendências
-- [ ] Nome com apóstrofo quebra os botões e permite XSS (`onclick` montado sem escape no DataTable).
+- [x] Nome com apóstrofo quebra os botões e permite XSS — corrigido em 2026-12-10 (E2E bug 2).
 - [ ] Duplicidade: sem `trim`, comparação sensível a maiúsculas, sem UNIQUE no banco.
-- [ ] Sem validação de tamanho (> 50 caracteres vira erro SQL genérico).
+- [x] Sem validação de tamanho (> 50 caracteres) — corrigido em 2026-12-10.
 - [ ] `id` não numérico → 500 em vez de 400; mensagem de exclusão vaga e sem acento.
 
 ## Histórico
+
+- 2026-12-10 (E2E 09/12, bug 2 — XSS armazenado): coluna com `render.text()`; botões passam só o id e o nome sai do cache (`_clCache`, `abrir...ClassificacaoPorId`). `ClassificacaoServlet` faz trim e recusa `<`/`>` e nome > 50 no create/update (400). Sessão de correções do Gerente.
 - 2026-08-29 — auditoria: conexões em try-with-resources e exceções propagadas no DAO.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)
 - 2026-12-06: padronização dos botões de editar/visualizar/excluir (Gerente)

@@ -17,11 +17,27 @@ public class FuncionarioCLTDAO {
         "idpessoa, nomepessoa, usuariopessoa, nivelpessoa, situacaopessoa, "
       + "emailpessoa, telefonepessoa, cpfpf, datanascimentopf, numero, complemento, cep, "
       + "matriculafuncionario, tipofuncionario, cargofuncionario, "
-      + "datainiciofuncionario, datafimfuncionario, salariomensal, valorhoraextra, "
-      + "statusemprego, cargahorariadiaria, tipo_atividade_rural";
+      + "datainiciofuncionario, datafimfuncionario, "
+      // Bug 29 (E2E 09/12/2026): o vínculo ativo é a fonte da verdade dos termos. Havendo vínculo
+      // ativo com salário, salário/hora extra/carga vêm dele; a coluna de funcionarioclt fica de
+      // reserva (pessoa sem vínculo, ou vínculo com salário 0). A coluna também é sincronizada na
+      // readmissão e no reajuste (sincronizarComVinculoAtivo) para quem ainda a lê direto.
+      + "CASE WHEN va.salario_mensal > 0 THEN va.salario_mensal ELSE c.salariomensal END AS salariomensal, "
+      + "CASE WHEN va.salario_mensal > 0 THEN va.valor_hora_extra ELSE c.valorhoraextra END AS valorhoraextra, "
+      + "statusemprego, "
+      + "CASE WHEN va.salario_mensal > 0 AND va.carga_horaria_diaria > 0 THEN va.carga_horaria_diaria "
+      + "     ELSE c.cargahorariadiaria END AS cargahorariadiaria, "
+      + "tipo_atividade_rural";
+
+    /** funcionarioclt + vínculo ativo (o mais recente sem desligamento). */
+    private static final String FROM =
+        " FROM funcionarioclt c LEFT JOIN LATERAL ("
+      + "SELECT salario_mensal, valor_hora_extra, carga_horaria_diaria FROM vinculo_empregaticio ve "
+      + "WHERE ve.idpessoa = c.idpessoa AND ve.data_desligamento IS NULL "
+      + "ORDER BY ve.id_vinculo DESC LIMIT 1) va ON true ";
 
     public FuncionarioCLT getCLTById(int id) throws SQLException {
-        String sql = "SELECT " + COLS + " FROM funcionarioclt WHERE idpessoa=?";
+        String sql = "SELECT " + COLS + FROM + "WHERE c.idpessoa=?";
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, id);
@@ -40,9 +56,9 @@ public class FuncionarioCLTDAO {
     }
 
     public List<FuncionarioCLT> listarPorStatus(StatusEmprego status) throws SQLException {
-        String sql = "SELECT " + COLS + " FROM funcionarioclt"
-            + (status != null ? " WHERE statusemprego=?" : "")
-            + " ORDER BY nomepessoa";
+        String sql = "SELECT " + COLS + FROM
+            + (status != null ? " WHERE c.statusemprego=?" : "")
+            + " ORDER BY c.nomepessoa";
         List<FuncionarioCLT> lista = new ArrayList<>();
         try (Connection c = new PostgresConnection().getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
@@ -68,6 +84,26 @@ public class FuncionarioCLTDAO {
             ps.setInt(3, cargaHorariaDiaria);
             ps.setString(4, (tipoAtividade != null ? tipoAtividade : TipoAtividadeRural.LAVOURA).name());
             ps.setInt(5, idFuncionario);
+            ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Bug 29: copia salário, hora extra, carga e atividade do vínculo ativo para funcionarioclt
+     * (a coluna ficava 0,00 depois da readmissão). Sem vínculo ativo, não mexe.
+     */
+    public void sincronizarComVinculoAtivo(int idPessoa) throws SQLException {
+        String sql = "UPDATE funcionarioclt c SET salariomensal=v.salario_mensal, "
+                   + "valorhoraextra=v.valor_hora_extra, cargahorariadiaria=v.carga_horaria_diaria, "
+                   + "tipo_atividade_rural=v.tipo_atividade_rural "
+                   + "FROM (SELECT salario_mensal, valor_hora_extra, carga_horaria_diaria, tipo_atividade_rural "
+                   + "      FROM vinculo_empregaticio WHERE idpessoa=? AND data_desligamento IS NULL "
+                   + "      ORDER BY id_vinculo DESC LIMIT 1) v "
+                   + "WHERE c.idpessoa=?";
+        try (Connection c = new PostgresConnection().getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, idPessoa);
+            ps.setInt(2, idPessoa);
             ps.executeUpdate();
         }
     }

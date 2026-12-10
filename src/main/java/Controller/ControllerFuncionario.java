@@ -88,9 +88,17 @@ public class ControllerFuncionario extends HttpServlet {
             }
         }
 
-        JsonObject jsonObject = gson.fromJson(json.toString(), JsonObject.class);
+        // E2E bug 23: JSON malformado ⇒ 400 {ok:false,msg}, não a pilha do Tomcat.
+        JsonObject jsonObject;
+        try {
+            jsonObject = gson.fromJson(json.toString(), JsonObject.class);
+        } catch (com.google.gson.JsonParseException e) {
+            writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
+                    "Requisição inválida (JSON malformado).", "page");
+            return;
+        }
 
-        if (jsonObject == null || !jsonObject.has("acao")) {
+        if (jsonObject == null || !jsonObject.has("acao") || !jsonObject.get("acao").isJsonPrimitive()) {
             writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
                     "Ação não informada.", "page");
             return;
@@ -179,6 +187,19 @@ public class ControllerFuncionario extends HttpServlet {
             String erroTipo = validarPorTipo(tipoFuncionario, cargo, valorEspecifico);
             if (erroTipo != null) {
                 writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, erroTipo, "modalCadastroFuncionario");
+                return;
+            }
+
+            // E2E bugs 16–18: CPF com dígito válido, nascimento coerente, CLT com salário (regra da tela no servidor)
+            String erroPessoa = validarCpfENascimento(cpfPf, dataNascimentoPf);
+            if (erroPessoa != null) {
+                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, erroPessoa, "modalCadastroFuncionario");
+                return;
+            }
+            if (tipoFuncionario == TipoFuncionario.CLT
+                    && (salario == null || salario.compareTo(java.math.BigDecimal.ZERO) <= 0)) {
+                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
+                        "Informe o salário do funcionário CLT.", "modalCadastroFuncionario");
                 return;
             }
 
@@ -317,6 +338,13 @@ public class ControllerFuncionario extends HttpServlet {
                 return;
             }
 
+            // E2E bugs 16 e 18: CPF com dígito válido e nascimento coerente também na edição
+            String erroPessoa = validarCpfENascimento(cpfPf, dataNascimentoPf);
+            if (erroPessoa != null) {
+                writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false, erroPessoa, "modalAtualizarFuncionario");
+                return;
+            }
+
             Funcionario existente = funcionariodao.getFuncionarioById(idPessoa);
             if (existente == null) {
                 writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
@@ -325,7 +353,7 @@ public class ControllerFuncionario extends HttpServlet {
             }
 
             Integer idPorCpf = funcionariodao.obterIdFuncionarioPorCPF(cpfPf);
-            if (idPorCpf != null && idPorCpf != idPessoa) {
+            if (idPorCpf != null && !idPorCpf.equals(idPessoa)) {   // equals: Integer > 127 não é o mesmo objeto
                 writeJson(response, HttpServletResponse.SC_BAD_REQUEST, false,
                         "CPF já pertence a outro funcionário.", "modalAtualizarFuncionario");
                 return;
@@ -629,6 +657,36 @@ public class ControllerFuncionario extends HttpServlet {
             v.setSalarioMensal(salario);
         }
         vinculodao.inserir(v);
+    }
+
+    /** Idade mínima para trabalho (CF art. 7º, XXXIII: aprendiz a partir de 14). */
+    private static final int IDADE_MINIMA = 14;
+
+    /** CPF com 11 dígitos e dígitos verificadores corretos; sequências repetidas (111.111.111-11) são inválidas. */
+    static boolean cpfValido(String cpf) {
+        if (cpf == null) return false;
+        String d = cpf.replaceAll("\\D", "");
+        if (d.length() != 11 || d.chars().distinct().count() == 1) return false;
+        for (int pos = 9; pos <= 10; pos++) {
+            int soma = 0;
+            for (int i = 0; i < pos; i++) soma += (d.charAt(i) - '0') * (pos + 1 - i);
+            int dv = 11 - soma % 11;
+            if (dv >= 10) dv = 0;
+            if (dv != d.charAt(pos) - '0') return false;
+        }
+        return true;
+    }
+
+    /** E2E bugs 16 e 18: CPF válido e data de nascimento não futura, com idade mínima. Mensagem ou null. */
+    private String validarCpfENascimento(String cpf, LocalDate nascimento) {
+        if (!cpfValido(cpf)) return "CPF inválido (confira os dígitos verificadores).";
+        LocalDate hoje = LocalDate.now();
+        if (nascimento.isAfter(hoje)) return "Data de nascimento não pode ser futura.";
+        if (nascimento.isBefore(LocalDate.of(1900, 1, 1))) return "Data de nascimento inválida.";
+        if (java.time.Period.between(nascimento, hoje).getYears() < IDADE_MINIMA) {
+            return "Funcionário deve ter pelo menos " + IDADE_MINIMA + " anos.";
+        }
+        return null;
     }
 
     /** Valida os campos específicos por tipo. Retorna a mensagem de erro ou null. */
