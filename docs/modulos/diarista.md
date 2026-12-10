@@ -26,6 +26,7 @@
 - [ ] —
 
 ## Histórico
+- 2026-12-10 — **Teste E2E 09/12/2026:** bug 9 — vales só para DIARISTA existente (antes aceitava CLT; pessoa inexistente dava 500), `tipovale` da lista fechada, `excluirvale`/`marcarvaledescontado` só para vale de diarista, DESCONTADO não é excluído (`Service/ValeRegras`). Bug 6 — `marcarpresenca` recusa (400) dia com falta. Bug 25 — perfil com período inválido → 400. Erros do servidor aparecem na tela. Não testado no navegador.
 
 - 2026-12-06 — Padronização visual: botão "Marcar descontado" da lista de vales passou a usar `btn-acao btn-acao-ativar` (antes `btn-outline-success`). Só classe CSS; sem mudança de lógica.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)

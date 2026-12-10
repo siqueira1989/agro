@@ -26,3 +26,4 @@
 - [ ] —
 
 ## Histórico
+- 2026-12-10 — **Teste E2E 09/12/2026, P7:** `gerarfolha` calcula Diarista, Empreita e Produção numa consulta agregada (`FolhaPagamentoDAO.calcularBaseNaoClt`; antes 1–2 SELECTs por pessoa) e grava com `addBatch` (`inserirLote`, id_vinculo por subconsulta no próprio INSERT). Regras de valor iguais às anteriores. CLT: o salário agora vem do vínculo ativo (bug 29, `FuncionarioCLTDAO`). Não testado no navegador.

@@ -31,6 +31,7 @@
 - [ ] Validar com o contador: EXTRA em dia de folga vira `extra_minutos = total` (1,5×); em domingo a folha aplica 100% (ver Pendências do módulo CLT).
 
 ## Histórico
+- 2026-12-10 — **Teste E2E 09/12/2026:** bug 6 — `registrar_ponto`, `salvar_ponto_manual` e `editar_ponto` recusam (400) dia com falta, e `registrar_falta` recusa dia com ponto. Bug 22 — jornada > 16 h e demais erros de sequência viram 400 com a mensagem (antes `IllegalArgumentException` → 500). Bug 26 — saída antes da entrada exige `noturno:true`; sem ele, 400 `{requerNoturno:true}`, e as telas (modal do perfil CLT e `pontoPost` do `pontoeletronico.jsp`) pedem confirmação e reenviam. Bug 9 — `registrar_vale` valida `tipovale`, valor > 0 e existência da pessoa; `excluir_vale` não apaga DESCONTADO. Bug 25 — GET com período inválido → 400. P2 — `somarMinutosExtras` por intervalo de datas. Não testado no navegador.
 
 - 2026-12-06 — Gancho de escala 5x2/jornada (V40) no lançamento de ponto do CLT; ver seção acima e `clt.md`.
 - 2026-11-02: padronização visual do botão de novo registro (Gerente)

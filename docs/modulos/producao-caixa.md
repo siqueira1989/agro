@@ -67,6 +67,7 @@ safra, mas não paga ninguém. O perfil soma:
   daquele mês, o total sobe e a diferença precisa de outro pagamento — não há controle de "já pago" por linha.
 
 ## Histórico
+- 2026-12-10 — **Teste E2E 09/12/2026:** bug 9 — vales só para PRODUCAO existente, `tipovale` da lista fechada, exclusão/baixa só de vale de produção, DESCONTADO não é excluído (`Service/ValeRegras`). P2 — `ProducaoCaixaDAO` (caixas e linhas do Diário do mês) por intervalo de datas. Bug 25 — perfil com período inválido → 400. Não testado no navegador.
 - 2026-12-06 — Padronização visual: botão "Marcar descontado" da lista de vales passou a usar `btn-acao btn-acao-ativar` (antes `btn-outline-success`). Só classe CSS; sem mudança de lógica.
 - 2026-10-25 — Perfil Produção passa a ler as caixas do Diário de Campo (Colhedor na Colheita, Embalador no
   Processamento): tabela "Lançadas no Diário de Campo" (só leitura), total = Manual + Diário (só CONCLUIDA), composição
