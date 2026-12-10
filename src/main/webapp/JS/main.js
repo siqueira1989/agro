@@ -2072,8 +2072,10 @@ $(document).ready(function () {
                     btn.prop('disabled', false).html('<i class="fas fa-sign-in-alt me-1"></i>Entrar');
                 }
             },
-            error: function () {
-                exibirAlertaLogin('Erro de conexão. Tente novamente.', 'danger');
+            error: function (xhr) {
+                // 401 (senha errada) e 403 (nível sem acesso) trazem a mensagem no JSON.
+                var r = xhr && xhr.responseJSON;
+                exibirAlertaLogin((r && r.msg) || 'Erro de conexão. Tente novamente.', 'danger');
                 btn.prop('disabled', false).html('<i class="fas fa-sign-in-alt me-1"></i>Entrar');
             }
         });

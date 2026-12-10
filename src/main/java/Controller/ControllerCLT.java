@@ -387,8 +387,20 @@ public class ControllerCLT extends HttpServlet {
             return;
         }
         String dataFimStr = getString(jo, "datafim");
-        LocalDate dataFim = (dataFimStr != null && !dataFimStr.isBlank())
-                ? LocalDate.parse(dataFimStr) : LocalDate.now();
+        LocalDate dataFim;
+        try {
+            dataFim = (dataFimStr != null && !dataFimStr.isBlank())
+                    ? LocalDate.parse(dataFimStr) : LocalDate.now();
+        } catch (java.time.format.DateTimeParseException e) {
+            writeJson(resp, 400, false, "Data de desligamento inválida. Use AAAA-MM-DD.");
+            return;
+        }
+        // Reteste E2E 10/12/2026: antes caía na ck_vinculo_periodo e virava 500.
+        if (ativo.getDataAdmissao() != null && dataFim.isBefore(ativo.getDataAdmissao())) {
+            writeJson(resp, 400, false, "A data de desligamento (" + dataFim
+                    + ") não pode ser anterior à admissão (" + ativo.getDataAdmissao() + ").");
+            return;
+        }
         vinculoDAO.desligar(ativo.getIdVinculo(), dataFim, getString(jo, "motivo"));
         cltDAO.updateStatusEmprego(idPessoa, StatusEmprego.DESLIGADO);
         funcDAO.deleteFuncionario(idPessoa, false); // situação inativa
