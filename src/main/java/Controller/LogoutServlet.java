@@ -18,7 +18,8 @@ public class LogoutServlet extends HttpServlet {
         if (session != null) {
             session.invalidate();
         }
-        resp.sendRedirect(req.getContextPath() + "/login.jsp");
+        resp.sendRedirect(req.getContextPath() + "/login.jsp"
+                + ("inatividade".equals(req.getParameter("motivo")) ? "?expirou=1" : ""));
     }
 
     @Override

@@ -42,6 +42,20 @@ public class PostgresConnection {
     }
 
     /**
+     * Conexão para as migrações de esquema (DDL). Auditoria de segurança de 15/12/2026: o usuário
+     * da aplicação em produção deve ter só DML (SELECT/INSERT/UPDATE/DELETE); as migrações rodam
+     * com outro usuário, o dono do esquema, informado em {@code db.migration.user} e
+     * {@code db.migration.password}. Sem essas chaves, usa o pool normal (comportamento antigo).
+     * A conexão NÃO é do pool: quem chama deve fechá-la.
+     */
+    public Connection getMigrationConnection() throws SQLException {
+        String u = ConfigUtil.get("db.migration.user", null);
+        if (u == null || u.isBlank()) return getConnection();
+        return java.sql.DriverManager.getConnection(ConfigUtil.obrigatorio("db.url"), u,
+                ConfigUtil.get("db.migration.password", ""));
+    }
+
+    /**
      * Devolve a conexão ao pool.
      *
      * @deprecated Prefira {@code try-with-resources}, que já faz isso mesmo

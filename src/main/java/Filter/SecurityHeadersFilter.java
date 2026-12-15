@@ -83,6 +83,17 @@ public class SecurityHeadersFilter implements Filter {
         resp.setHeader("X-Frame-Options", "SAMEORIGIN");
         resp.setHeader("Referrer-Policy", "same-origin");
         resp.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+        resp.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+        // CSP (auditoria 15/12/2026). As telas ainda usam onclick inline e <script> inline, por isso
+        // 'unsafe-inline' em script-src; o restante bloqueia exfiltração (connect-src/form-action),
+        // plugins (object-src), <base> forjado e embutir o sistema em site de terceiros.
+        resp.setHeader("Content-Security-Policy",
+            "default-src 'self'; "
+          + "script-src 'self' 'unsafe-inline' https://code.jquery.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.datatables.net; "
+          + "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.datatables.net https://fonts.googleapis.com; "
+          + "font-src 'self' data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.gstatic.com; "
+          + "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; "
+          + "form-action 'self'; frame-ancestors 'self'");
 
         String path = req.getRequestURI().substring(req.getContextPath().length());
         if (!path.startsWith("/CSS/") && !path.startsWith("/JS/")) {

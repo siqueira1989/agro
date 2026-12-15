@@ -42,6 +42,90 @@ $(document).ajaxError(function (evento, xhr) {
     }
 });
 
+/**
+ * CSRF (auditoria de seguranca de 15/12/2026): todo POST/PUT/PATCH/DELETE por AJAX leva o
+ * cabecalho X-CSRF-Token com o valor do cookie XSRF-TOKEN, que o servidor (AuthFilter) confere
+ * com o token guardado na sessao. Ver Util.CsrfUtil.
+ */
+$.ajaxPrefilter(function (options, original, jqXHR) {
+    var tipo = String(options.type || options.method || 'GET').toUpperCase();
+    if (tipo === 'GET' || tipo === 'HEAD' || options.crossDomain) return;
+    var m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
+    if (m) jqXHR.setRequestHeader('X-CSRF-Token', decodeURIComponent(m[1]));
+});
+
+/**
+ * Limite de acesso por inatividade (auditoria de seguranca de 15/12/2026).
+ * Sem nenhuma atividade (mouse, teclado, rolagem, toque) por 15 min a sessao e encerrada; 1 min antes
+ * aparece um aviso com a opcao "Continuar conectado". O ultimo instante de atividade fica no
+ * localStorage para valer entre abas. Enquanto ha atividade, um batimento a cada 4 min
+ * (SessaoServlet) mantem viva a sessao do servidor (20 min de ociosidade em web.xml).
+ */
+(function () {
+    if (/login\.jsp$/.test(window.location.pathname)) return;
+    var IDLE_MS = 15 * 60 * 1000, AVISO_MS = 60 * 1000, PING_MS = 4 * 60 * 1000;
+    var CHAVE = 'agro.ultimaAtividade', ultimaLocal = Date.now(), ultimoSalvo = 0, ultimoPing = Date.now();
+    var aviso = null, sessaoEncerrando = false;
+
+    function marcar() {
+        var t = Date.now();
+        ultimaLocal = t;
+        if (t - ultimoSalvo > 2000) {
+            ultimoSalvo = t;
+            try { localStorage.setItem(CHAVE, String(t)); } catch (e) { /* storage bloqueado: segue so com o tempo local */ }
+        }
+    }
+    function ultimaAtividade() {
+        var l = ultimaLocal;
+        try { l = Math.max(l, parseInt(localStorage.getItem(CHAVE) || '0', 10) || 0); } catch (e) { }
+        return l;
+    }
+    ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'].forEach(function (ev) {
+        window.addEventListener(ev, marcar, {passive: true, capture: true});
+    });
+    marcar();
+    // Gancho de teste: simula N ms de ociosidade no navegador (o servidor impoe os 20 min por conta propria).
+    window.agroSimularOciosidade = function (ms) {
+        ultimaLocal = Date.now() - ms;
+        try { localStorage.setItem(CHAVE, String(ultimaLocal)); } catch (e) { }
+    };
+
+    function bater() {
+        ultimoPing = Date.now();
+        $.get(AGRO_CTX + '/SessaoServlet');
+    }
+    function sair() {
+        if (sessaoEncerrando) return;
+        sessaoEncerrando = true;
+        window.location.href = AGRO_CTX + '/LogoutServlet?motivo=inatividade';
+    }
+    function montarAviso() {
+        aviso = document.createElement('div');
+        aviso.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20000;display:none;align-items:center;justify-content:center';
+        aviso.innerHTML =
+            '<div style="background:#fff;border-radius:8px;padding:24px 28px;max-width:420px;width:90%;box-shadow:0 8px 30px rgba(0,0,0,.35);text-align:center">' +
+            '<h5 style="margin:0 0 10px;color:#b02a37">Sessão prestes a expirar</h5>' +
+            '<p style="margin:0 0 16px">Por segurança, você será desconectado por inatividade em <b id="agroIdleSeg">60</b> s.</p>' +
+            '<button type="button" id="agroIdleContinuar" class="btn btn-success me-2">Continuar conectado</button>' +
+            '<button type="button" id="agroIdleSair" class="btn btn-outline-secondary">Sair agora</button></div>';
+        document.body.appendChild(aviso);
+        document.getElementById('agroIdleContinuar').onclick = function () { marcar(); bater(); aviso.style.display = 'none'; };
+        document.getElementById('agroIdleSair').onclick = sair;
+    }
+    setInterval(function () {
+        var ocioso = Date.now() - ultimaAtividade();
+        if (ocioso >= IDLE_MS) { sair(); return; }
+        if (ocioso >= IDLE_MS - AVISO_MS) {
+            if (!aviso) montarAviso();
+            document.getElementById('agroIdleSeg').textContent = Math.max(0, Math.ceil((IDLE_MS - ocioso) / 1000));
+            aviso.style.display = 'flex';
+            return;
+        }
+        if (aviso && aviso.style.display !== 'none') aviso.style.display = 'none';   // atividade em outra aba
+        if (ocioso < 60000 && Date.now() - ultimoPing > PING_MS) bater();
+    }, 1000);
+})();
+
 // Varias telas ainda usam a global CTX para montar links de paginas JSP. Ela e
 // definida em pagina/importacao.html, que o login.jsp nao inclui — referenciar
 // CTX ali daria ReferenceError. Este alias garante que as duas existam sempre e
@@ -174,6 +258,20 @@ function initValidacaoEmailAutomatica() {
  * @param {string} seletor   Seletor jQuery do elemento alerta (ex: '#alerta')
  * @param {number} autoHideMs Milissegundos para auto-ocultar (0 = não oculta)
  */
+/**
+ * Segurança (XSS): mensagens de alerta vêm do servidor e podem conter texto digitado pelo
+ * usuário (ex.: 'Tipo de vale inválido: "..."'). Escapa tudo e devolve só um conjunto mínimo
+ * de tags de formatação sem atributos (strong, b, em, code, ul, li, br). Entidades já
+ * escapadas pelo chamador (&amp; &lt; ...) não são escapadas de novo.
+ */
+function sanitizarMsg(m) {
+    var s = String(m == null ? '' : m);
+    s = s.replace(/&(?!(?:amp|lt|gt|quot|#39|#x27);)/g, '&amp;')
+         .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return s.replace(/&lt;(\/?)(strong|b|em|code|ul|li|br)\s*\/?&gt;/gi, '<$1$2>');
+}
+
 function mostrarAlerta(mensagem, tipo = 'info', seletor = '#alerta', autoHideMs = 4000) {
     const $box = $(seletor);
     if ($box.length === 0) {
@@ -185,7 +283,7 @@ function mostrarAlerta(mensagem, tipo = 'info', seletor = '#alerta', autoHideMs 
     $box
             .removeClass('d-none alert-success alert-danger alert-info alert-warning')
             .addClass(`alert alert-${tipo}`)
-            .html(mensagem)
+            .html(sanitizarMsg(mensagem))
             .fadeIn();
 
     if (autoHideMs > 0) {
@@ -2083,7 +2181,7 @@ $(document).ready(function () {
 
     function exibirAlertaLogin(msg, tipo) {
         var alerta = $('#alertLogin');
-        alerta.removeClass().addClass('alert alert-' + tipo).html(msg).fadeIn(200);
+        alerta.removeClass().addClass('alert alert-' + tipo).html(sanitizarMsg(msg)).fadeIn(200);
         setTimeout(function () { alerta.fadeOut(400, function () { $(this).addClass('d-none'); }); }, 5000);
     }
 });
@@ -7456,7 +7554,7 @@ function ceMsgXhr(xhr, padrao) { try { return JSON.parse(xhr.responseText).msg |
 function cpHoje() { return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
 function cpSaldo() { return cpLote ? Number(cpLote.quantidadeTotal || 0) - Number(cpLote.quantidadeProcessada || 0) : 0; }
 function cpAlerta(msg, tipo) {
-    $('#cpAlerta').removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert-' + (tipo || 'danger')).html(msg);
+    $('#cpAlerta').removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert-' + (tipo || 'danger')).html(sanitizarMsg(msg));
     var corpo = $('#modalProcessar .modal-body')[0]; if (corpo) corpo.scrollTop = 0;
 }
 
@@ -7934,7 +8032,7 @@ function ebPost(url, corpo) {
     return $.ajax({ url: AGRO_CTX + url, method: 'POST', contentType: 'application/json; charset=utf-8', data: JSON.stringify(corpo) });
 }
 function ebAlerta(sel, msg, tipo) {
-    $(sel).removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert alert-' + (tipo || 'danger')).html(msg);
+    $(sel).removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert alert-' + (tipo || 'danger')).html(sanitizarMsg(msg));
 }
 /** Mesmo código que EmbalagemDAO.normalizarCodigo gera ("Papelao caixa 6,5" → PAPELAO_CAIXA_6_5). */
 function ebNormCodigo(s) {
@@ -8152,7 +8250,7 @@ function rmHoje() { return new Date(Date.now() - new Date().getTimezoneOffset() 
 function rmMsgXhr(xhr, padrao) { try { return JSON.parse(xhr.responseText).msg || padrao; } catch (e) { return padrao; } }
 function rmBadge(s) { var x = RM_STATUS[s] || { rot: s || '', cls: 'bg-secondary' }; return '<span class="badge ' + x.cls + '">' + rmEsc(x.rot) + '</span>'; }
 function rmAlerta(sel, msg, tipo) {
-    $(sel).removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert-' + (tipo || 'danger')).html(msg);
+    $(sel).removeClass('d-none alert-success alert-danger alert-warning alert-info').addClass('alert-' + (tipo || 'danger')).html(sanitizarMsg(msg));
 }
 function rmPost(dados) {
     return $.ajax({ url: AGRO_CTX + '/ControllerRomaneio', type: 'POST', contentType: 'application/json; charset=UTF-8',

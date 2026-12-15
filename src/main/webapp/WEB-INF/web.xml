@@ -212,7 +212,7 @@
     </filter-mapping>
     <session-config>
         <session-timeout>
-            30
+            20
         </session-timeout>
         <cookie-config>
             <!-- JS não lê o cookie de sessão; o Tomcat marca "Secure" automaticamente em requisições HTTPS -->
@@ -234,4 +234,8 @@
         <error-code>500</error-code>
         <location>/erro.jsp</location>
     </error-page>
+    <error-page><error-code>400</error-code><location>/erro.jsp</location></error-page>
+    <error-page><error-code>403</error-code><location>/erro.jsp</location></error-page>
+    <error-page><error-code>404</error-code><location>/erro.jsp</location></error-page>
+    <error-page><error-code>405</error-code><location>/erro.jsp</location></error-page>
 </web-app>

@@ -9,7 +9,7 @@
     int status = statusAttr instanceof Integer ? (Integer) statusAttr : 500;
     String uri = String.valueOf(request.getAttribute("jakarta.servlet.error.request_uri"));
     String codigo = erro != null ? Util.LogUtil.erro(getClass(), "Erro não tratado em " + uri, erro) : null;
-    String msg = status == 404 ? "Recurso não encontrado."
+    String msg = status == 404 ? "Recurso não encontrado." : status == 403 ? "Acesso negado." : status == 405 ? "Operação não permitida."
                : status == 400 ? "Requisição inválida."
                : "Erro interno" + (codigo != null ? " (código " + codigo + ")" : "") + ". Tente novamente.";
     response.setStatus(status);

@@ -80,6 +80,16 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <!-- URL de destino após login — injeta valor de servidor para main.js -->
 <script>window.LOGIN_REDIRECT = '<%=_redirect%>';</script>
+<script>
+    // Aviso fixo quando a sessão foi encerrada por inatividade (LogoutServlet?motivo=inatividade).
+    (function () {
+        if (window.location.search.indexOf('expirou=1') === -1) return;
+        var a = document.getElementById('alertLogin');
+        if (!a) return;
+        a.className = 'alert alert-warning';
+        a.textContent = 'Sua sessão foi encerrada por inatividade. Entre novamente.';
+    })();
+</script>
 <script src="JS/main.js"></script>
 </body>
 </html>

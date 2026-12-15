@@ -58,7 +58,7 @@ public final class SchemaMigrator {
 
     /** Aplica as migrações pendentes. Devolve quantas foram aplicadas. */
     public int migrar(boolean aplicar) {
-        try (Connection c = new PostgresConnection().getConnection()) {
+        try (Connection c = new PostgresConnection().getMigrationConnection()) {
             // Lock consultivo: dois nós ou dois deploys simultâneos aplicariam a
             // mesma migração em paralelo — e a V21 tem um UPDATE de backfill que
             // não é idempotente sob concorrência. O segundo espera aqui e, ao

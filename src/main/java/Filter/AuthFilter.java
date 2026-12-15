@@ -1,5 +1,6 @@
 package Filter;
 
+import Util.CsrfUtil;
 import Util.LogUtil;
 
 import jakarta.servlet.Filter;
@@ -118,6 +119,36 @@ public class AuthFilter implements Filter {
             return;
         }
 
+        // Auditoria 15/12/2026: vida máxima absoluta da sessão (além da ociosidade de web.xml).
+        if (autenticado && System.currentTimeMillis() - sessao.getCreationTime() > VIDA_MAXIMA_MS) {
+            sessao.invalidate();
+            negar(req, res, caminho);
+            return;
+        }
+
+        if (autenticado) {
+            // Corpo gigante: recusa antes de qualquer servlet ler (proteção contra abuso de memória).
+            if (req.getContentLengthLong() > TAMANHO_MAXIMO_CORPO) {
+                responderJson(res, 413, "Requisição grande demais.");
+                return;
+            }
+            // Limite de requisições por sessão/minuto (abuso e raspagem de dados).
+            if (!dentroDoLimite(sessao.getId())) {
+                res.setHeader("Retry-After", "30");
+                responderJson(res, 429, "Muitas requisições. Aguarde alguns segundos.");
+                return;
+            }
+            // CSRF: todo POST/PUT/PATCH/DELETE precisa do cabeçalho X-CSRF-Token (ver Util.CsrfUtil).
+            if (CsrfUtil.metodoExigeToken(req.getMethod()) && !CsrfUtil.valido(req, sessao)) {
+                LogUtil.aviso(AuthFilter.class, "CSRF: token ausente/inválido em "
+                        + req.getMethod() + " " + caminho, null);
+                responderJson(res, HttpServletResponse.SC_FORBIDDEN,
+                        "Sessão de segurança inválida. Recarregue a página e tente novamente.");
+                return;
+            }
+            if (!ehEstatico(caminho)) CsrfUtil.publicarCookie(req, res, sessao);
+        }
+
         if (autenticado) {
             // Páginas autenticadas não podem ficar no cache do navegador: sem isto,
             // o botão "voltar" depois do logout ainda mostra os dados.
@@ -130,6 +161,34 @@ public class AuthFilter implements Filter {
         }
 
         negar(req, res, caminho);
+    }
+
+    /** Vida máxima absoluta da sessão: 10 h (um turno de trabalho); depois exige novo login. */
+    private static final long VIDA_MAXIMA_MS = 10L * 60 * 60 * 1000;
+    private static final long TAMANHO_MAXIMO_CORPO = 5L * 1024 * 1024;
+    private static final int LIMITE_REQ_POR_MINUTO = 1500;
+    /** sessão → {início da janela, contagem}. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, long[]> JANELAS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static boolean dentroDoLimite(String idSessao) {
+        long agora = System.currentTimeMillis();
+        if (JANELAS.size() > 10_000) JANELAS.entrySet().removeIf(e -> agora - e.getValue()[0] > 120_000);
+        long[] j = JANELAS.compute(idSessao, (k, v) -> {
+            if (v == null || agora - v[0] > 60_000) return new long[]{agora, 1};
+            v[1]++;
+            return v;
+        });
+        return j[1] <= LIMITE_REQ_POR_MINUTO;
+    }
+
+    private void responderJson(HttpServletResponse res, int status, String msg) throws IOException {
+        res.setStatus(status);
+        res.setContentType("application/json");
+        res.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        try (PrintWriter out = res.getWriter()) {
+            out.print("{\"ok\":false,\"msg\":\"" + msg.replace("\"", "'") + "\"}");
+        }
     }
 
     private static String nivelDaSessao(HttpSession sessao) {
